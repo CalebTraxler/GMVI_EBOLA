@@ -10,9 +10,10 @@ def parse_train_args(train_args):
     lr = train_args['lr']
     num_iters = train_args['num_iters']
     num_samples = train_args['num_samples']
-    post_dist = {'GaussMarkov': GaussMarkov,
-                 'GaussMarkovCholesky': GaussMarkovCholesky,
-                 'FullRank': FullRank}[train_args['post_dist']]
+    post_dist = {'GaussMarkovCholesky': GaussMarkovCholesky,
+                 'GaussMarkov': GaussMarkov,
+                 'FullRank': FullRank,
+                 'MeanField': MeanField}[train_args['post_dist']]
     nat_grad = bool(train_args['nat_grad'])
     seed = train_args['seed']
     return_init = bool(train_args['return_init'])
