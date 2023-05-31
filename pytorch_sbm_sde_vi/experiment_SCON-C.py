@@ -18,7 +18,7 @@ def main(train_args):
     diffusion_type = 'C'
 
     # Input files
-    load_dir = 'python_notebooks/data/ai4science_22/sim/SCON_C_low_obs_error_very_short'
+    load_dir = 'data/sim/SCON_C_low_obs_error_very_short'
     obs_file = '{}/data.csv'.format(load_dir)
     theta_file = '{}/theta.pt'.format(load_dir)
     x0_file = '{}/p_x0.pt'.format(load_dir)
