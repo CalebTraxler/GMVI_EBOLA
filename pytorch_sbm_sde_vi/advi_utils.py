@@ -57,6 +57,7 @@ def train(train_args, model, in_filenames, out_filenames):
     load_dir, obs_file, theta_file, x0_file = in_filenames
     save_dir, loss_file, q_x_file, time_file = out_filenames
 
+    print('Using variational distribution', post_dist.__class__.__name__)
     torch.manual_seed(seed)
     T, state_dim, obs_dim = model.N, model.state_dim, model.obs_dim
 
@@ -147,7 +148,7 @@ def train(train_args, model, in_filenames, out_filenames):
     print('Total time:', times[-1], 'seconds')
 
     # Save results
-    print('Saving output')
+    print('Saving output to', save_dir)
     if not os.path.exists(save_dir):
         os.makedirs(save_dir)
     torch.save(losses, loss_file)
