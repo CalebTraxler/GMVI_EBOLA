@@ -57,7 +57,6 @@ def train(train_args, model, in_filenames, out_filenames):
     load_dir, obs_file, theta_file, x0_file = in_filenames
     save_dir, loss_file, q_x_file, time_file = out_filenames
 
-    print('Using variational distribution', post_dist.__class__.__name__)
     torch.manual_seed(seed)
     T, state_dim, obs_dim = model.N, model.state_dim, model.obs_dim
 
@@ -73,6 +72,7 @@ def train(train_args, model, in_filenames, out_filenames):
 
     # Initialize posterior q(x)
     q_x = post_dist(*init(model, post_dist, theta))
+    print('Using variational distribution', q_x.__class__.__name__)
     if return_init:
         return q_x
 
