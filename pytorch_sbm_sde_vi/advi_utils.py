@@ -43,14 +43,24 @@ def init(model, post_dist, theta): # T, dt, state_dim, obs_model, prior_scale_x,
         return marginal_mean, scale_tril, dynamics, transform
     
     elif post_dist == FullRank:
-        tmp = torch.cat((torch.zeros((1, state_dim, state_dim)), torch.matmul(chol_lambda_off, chol_lambda_off.mT)), dim=0)
-        lambda_diag = torch.matmul(chol_lambda_diag, chol_lambda_diag.mT) + tmp
-        eta = torch.matmul(lambda_diag, mu.unsqueeze(-1)).reshape(-1)
-        chol_lambda = torch.diag((1.0 / marginal_stddev).reshape(-1))
-        assert eta.shape == (T * state_dim, ) and chol_lambda.shape == (T * state_dim, T * state_dim)
-        return eta, chol_lambda, transform
+        mu = marginal_mean.reshape(-1)
+        scale_tril = torch.diag(marginal_stddev.reshape(-1))
+        assert mu.shape == (T * state_dim, ) and scale_tril.shape == (T * state_dim, T * state_dim)
+        return mu, scale_tril, transform
+
+        # TODO: Use natural parameters
+        #tmp = torch.cat((torch.zeros((1, state_dim, state_dim)), torch.matmul(chol_lambda_off, chol_lambda_off.mT)), dim=0)
+        #lambda_diag = torch.matmul(chol_lambda_diag, chol_lambda_diag.mT) + tmp
+        #eta = torch.matmul(lambda_diag, mu.unsqueeze(-1)).reshape(-1)
+        #chol_lambda = torch.diag((1.0 / marginal_stddev).reshape(-1))
+        #assert eta.shape == (T * state_dim, ) and chol_lambda.shape == (T * state_dim, T * state_dim)
+        #return eta, chol_lambda, transform
+
+    elif post_dist == MeanField:
+        return marginal_mean, marginal_stddev, transform
     
-    return None
+    else:
+        raise NotImplementedError
 
 def train(train_args, model, in_filenames, out_filenames):
     lr, num_iters, num_samples, post_dist, nat_grad, seed, return_init, print_every = parse_train_args(train_args)
