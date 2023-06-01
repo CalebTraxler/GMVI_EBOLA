@@ -26,9 +26,7 @@ class SCON(Model):
         self.temp_rise = temp_rise
         self.diffusion_type = diffusion_type
 
-        self.N = int(T / dt) + 1
         self.times = torch.linspace(0, T, self.N)
-
         self.i_S = self.calc_i_S()
         self.i_D = self.calc_i_D()
         self.temps = self.calc_temps()
@@ -88,10 +86,10 @@ class SCON(Model):
     def sample(self, num_samples, theta, obs=True):
         k_S, k_D, k_M = self.calc_k(theta, self.temps)
 
-        x = torch.zeros((num_samples, self.T + 1, self.state_dim))
+        x = torch.zeros((num_samples, self.N, self.state_dim))
         x_prev = self.p_x0.sample((num_samples, ))
         x[:, 0, :] = x_prev
-        for t in range(1, self.T + 1):
+        for t in range(1, self.N):
             loc = x_prev + self.alpha(x_prev, theta, self.i_S[t], self.i_D[t], k_S[t], k_D[t], k_M[t]) * self.dt
             scale = self.beta(x_prev, theta) * math.sqrt(self.dt)
             x_prev = TruncatedNormal(loc=loc, scale=scale, a=0, b=float('inf')).sample()
@@ -111,7 +109,7 @@ class SCON(Model):
         return k_S, k_D, k_M
 
     def alpha(self, x, theta, i_S, i_D, k_S, k_D, k_M):
-        # x.shape == (batch_size, T, state_dim) or (batch_size, state_dim)
+        # x.shape == (batch_size, T, state_dim) or (batch_size, T - 1, state_dim) or (batch_size, state_dim)
         SOC, DOC, MBC = [tmp.squeeze(-1) for tmp in torch.chunk(x, self.state_dim, -1)]
 
         #Drift is calculated.
@@ -150,7 +148,7 @@ class SCON(Model):
         k_S, k_D, k_M = self.calc_k(theta, self.temps[1:])
 
         alpha = self.alpha(x[:, :-1, :], theta, self.i_S[1:], self.i_D[1:], k_S, k_D, k_M)
-        beta = self.beta(x, theta)
+        beta = self.beta(x[:, :-1, :], theta) # (state_dim, ) if SCON-C
         loc = x[:, :-1, :] + alpha * self.dt
         scale = beta * math.sqrt(self.dt)
         p_x = D.normal.Normal(loc=loc, scale=scale)

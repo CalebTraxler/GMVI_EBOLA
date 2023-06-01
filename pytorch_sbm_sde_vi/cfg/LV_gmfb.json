@@ -1,0 +1,11 @@
+{
+    "lr": 0.01,
+    "num_iters": 10000,
+    "num_samples": 100,
+    "post_dist": "GaussMarkovCholesky",
+    "nat_grad": 0,
+    "seed": 0,
+    "return_init": 0,
+    "print_every": 1000,
+    "save_dir": "results/LV/gmfb"
+}

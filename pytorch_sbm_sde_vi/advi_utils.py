@@ -22,8 +22,8 @@ def parse_train_args(train_args):
 
 def init(model, post_dist, theta): # T, dt, state_dim, obs_model, prior_scale_x, X_POST_DIST
     marginal_mean, marginal_stddev = model.init_post(100, theta)
-    if post_dist == GaussMarkovCholesky:
-        marginal_stddev = torch.tensor([0.4, 0.03, 0.06]) * torch.ones_like(marginal_stddev)
+    #if post_dist == GaussMarkovCholesky:
+    #    marginal_stddev = torch.tensor([0.4, 0.03, 0.06]) * torch.ones_like(marginal_stddev)
     transform = model.transform
     T, state_dim = marginal_mean.shape
     
@@ -49,6 +49,8 @@ def init(model, post_dist, theta): # T, dt, state_dim, obs_model, prior_scale_x,
         return mu, scale_tril, transform
 
         # TODO: Use natural parameters
+        #chol_lambda_diag = torch.diag_embed(1.0 / marginal_stddev)
+        #chol_lambda_off = torch.zeros((T - 1, state_dim, state_dim))
         #tmp = torch.cat((torch.zeros((1, state_dim, state_dim)), torch.matmul(chol_lambda_off, chol_lambda_off.mT)), dim=0)
         #lambda_diag = torch.matmul(chol_lambda_diag, chol_lambda_diag.mT) + tmp
         #eta = torch.matmul(lambda_diag, mu.unsqueeze(-1)).reshape(-1)
