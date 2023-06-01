@@ -417,7 +417,6 @@ class GaussMarkov(ADVI):
 
         # Constrain samples, compute log_abs_det_jacobian and entropy
         samples = self.transform.inv(unconstrained_samples) # (batch_size, T, state_dim)
-        #print(samples)
         log_abs_det_jacobian = -self.transform.log_abs_det_jacobian(samples) # (batch_size, T, state_dim)
         entropy = dist.entropy() # (T, )
 

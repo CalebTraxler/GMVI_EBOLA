@@ -9,7 +9,7 @@ class Model:
         self.state_dim = state_dim
         self.obs_dim = obs_dim
         self.transform = transform
-        
+
         self.p_x0 = None
         self.init_mean = None
         self.init_stddev = None
@@ -44,7 +44,7 @@ class Model:
     def obs_log_prob(self, x, theta):
         #p_y = D.multivariate_normal.MultivariateNormal(loc=x[:, self.obs_idx, :], covariance_matrix=self.obs_cov)
         #return p_y.log_prob(y)
-        return self.p_y.log_prob(x[:, self.obs_idx, :])
+        return self.p_y.log_prob(x[:, self.obs_idx, :]).sum(-1)
 
     def init_post(self, num_samples, theta):
         samples = self.sample(num_samples, theta) # samples.shape == (batch_size, T, state_dim)
