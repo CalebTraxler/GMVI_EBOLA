@@ -9,7 +9,10 @@ class Model:
         self.state_dim = state_dim
         self.obs_dim = obs_dim
         self.transform = transform
+        
         self.p_x0 = None
+        self.init_mean = None
+        self.init_stddev = None
 
     def load_data(self, obs_file, x0_file):
         # Load observations data
@@ -19,7 +22,7 @@ class Model:
         self.p_y = D.multivariate_normal.MultivariateNormal(loc=obs_vals, covariance_matrix=self.obs_cov)
 
         # Load p(x_0) info
-        self.p_x0 = torch.load(x0_file)
+        self.p_x0, self.init_mean, self.init_stddev = torch.load(x0_file)
 
     def load_theta(self, theta_file):
         return torch.load(theta_file)

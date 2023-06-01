@@ -21,7 +21,10 @@ def parse_train_args(train_args):
     return lr, num_iters, num_samples, post_dist, nat_grad, seed, return_init, print_every
 
 def init(model, post_dist, theta): # T, dt, state_dim, obs_model, prior_scale_x, X_POST_DIST
-    marginal_mean, marginal_stddev = model.init_post(100, theta)
+    if model.init_mean is not None and model.init_stddev is not None:
+        marginal_mean, marginal_stddev = model.init_mean, model.init_stddev
+    else:
+        marginal_mean, marginal_stddev = model.init_post(100, theta)
     #if post_dist == GaussMarkovCholesky:
     #    marginal_stddev = torch.tensor([0.4, 0.03, 0.06]) * torch.ones_like(marginal_stddev)
     transform = model.transform
