@@ -63,10 +63,8 @@ class Model:
         for t in range(1, self.N):
             loc = x_prev + self.alpha(x_prev, theta) * self.dt
             cov = self.beta(x_prev, theta) * self.dt
-            print(t, self.alpha(x_prev, theta) * self.dt, cov, x_prev)
             x_prev = D.multivariate_normal.MultivariateNormal(loc=loc, covariance_matrix=cov).sample()
             while torch.any(x_prev <= 0):
-                print(t, x_prev)
                 x_prev = D.multivariate_normal.MultivariateNormal(loc=loc, covariance_matrix=cov).sample()
             x[:, t, :] = x_prev
 
