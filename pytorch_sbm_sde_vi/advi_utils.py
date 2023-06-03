@@ -16,9 +16,9 @@ def parse_train_args(train_args):
                  'MeanField': MeanField}[train_args['post_dist']]
     nat_grad = bool(train_args['nat_grad'])
     seed = train_args['seed']
-    return_init = bool(train_args['return_init'])
+    save_init = bool(train_args['save_init'])
     print_every = train_args['print_every']
-    return lr, num_iters, num_samples, post_dist, nat_grad, seed, return_init, print_every
+    return lr, num_iters, num_samples, post_dist, nat_grad, seed, save_init, print_every
 
 def init(model, post_dist, theta): # T, dt, state_dim, obs_model, prior_scale_x, X_POST_DIST
     if model.init_mean is not None and model.init_stddev is not None:
@@ -68,12 +68,15 @@ def init(model, post_dist, theta): # T, dt, state_dim, obs_model, prior_scale_x,
         raise NotImplementedError
 
 def train(train_args, model, in_filenames, out_filenames):
-    lr, num_iters, num_samples, post_dist, nat_grad, seed, return_init, print_every = parse_train_args(train_args)
+    lr, num_iters, num_samples, post_dist, nat_grad, seed, save_init, print_every = parse_train_args(train_args)
     load_dir, obs_file, theta_file, x0_file = in_filenames
-    save_dir, loss_file, q_x_file, time_file = out_filenames
+    save_dir, loss_file, q_x_file, init_file, time_file = out_filenames
 
     torch.manual_seed(seed)
     T, state_dim, obs_dim = model.N, model.state_dim, model.obs_dim
+
+    if not os.path.exists(save_dir):
+        os.makedirs(save_dir)
 
     # Load data
     print('Loading data from', obs_file)
@@ -88,8 +91,8 @@ def train(train_args, model, in_filenames, out_filenames):
     # Initialize posterior q(x)
     q_x = post_dist(*init(model, post_dist, theta))
     print('Using variational distribution', q_x.__class__.__name__)
-    if return_init:
-        return q_x
+    if save_init:
+        torch.save((q_x, model), init_file)
 
     #Record loss throughout training
     losses = []
@@ -164,8 +167,6 @@ def train(train_args, model, in_filenames, out_filenames):
 
     # Save results
     print('Saving output to', save_dir)
-    if not os.path.exists(save_dir):
-        os.makedirs(save_dir)
     torch.save(losses, loss_file)
     torch.save(q_x, q_x_file)
     torch.save(times, time_file)

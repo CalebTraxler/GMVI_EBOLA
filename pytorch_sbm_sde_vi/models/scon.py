@@ -61,29 +61,46 @@ class SCON(Model):
         2) Observations tensor including observations up to desired experiment hour threshold. 
         3) Observation error standard deviation at desired proportion of mean observation values. 
         '''
-        obs_df_full = pd.read_csv(obs_file)
-        obs_df = obs_df_full[obs_df_full['hour'] <= self.T]    
-        obs_times = torch.Tensor(obs_df['hour'])    
-        obs_vals = torch.Tensor(np.array(obs_df.drop(columns = 'hour')))   # (num_obs, obs_dim)
-        obs_scale =  self.obs_error_scale * torch.mean(obs_vals, 0)     # (obs_dim, )
-        
-        self.obs_idx = torch.as_tensor((obs_times / self.dt)).long()
-        self.data = obs_vals       # (num_obs, obs_dim)
-        self.obs_scale = obs_scale # (obs_dim, )
-        self.obs_dim = 4
-        self.p_y = D.normal.Normal(loc=self.data, scale=self.obs_scale)
-        #return data
+        #obs_df_full = pd.read_csv(obs_file)
+        #obs_df = obs_df_full[obs_df_full['hour'] <= self.T]    
+        #obs_times = torch.Tensor(obs_df['hour'])    
+        #obs_vals = torch.Tensor(np.array(obs_df.drop(columns = 'hour')))   # (num_obs, obs_dim)
+        #obs_scale =  self.obs_error_scale * torch.mean(obs_vals, 0)     # (obs_dim, )
+        #
+        #self.obs_times = obs_times
+        #self.obs_idx = torch.as_tensor((obs_times / self.dt)).long()
+        #self.data = obs_vals       # (num_obs, obs_dim)
+        #self.obs_scale = obs_scale # (obs_dim, )
+        #self.obs_dim = 4
+        #self.p_y = D.normal.Normal(loc=self.data, scale=self.obs_scale)
+        ##return data
 
-        # Load p(x_0)
-        loc_x0 = torch.load(x0_file)
-        scale_x0 = self.x0_error_scale * loc_x0
-        assert loc_x0.shape == (self.state_dim, ) and scale_x0.shape == (self.state_dim, )
-        self.p_x0 = TruncatedNormal(loc_x0, scale=scale_x0, a=0, b=1000)
+        ## Load p(x_0)
+        #loc_x0 = torch.load(x0_file)
+        #scale_x0 = self.x0_error_scale * loc_x0
+        #assert loc_x0.shape == (self.state_dim, ) and scale_x0.shape == (self.state_dim, )
+        #self.p_x0 = TruncatedNormal(loc_x0, scale=scale_x0, a=0, b=1000)
+
+        # Load observations data
+        obs_times, obs_vals, obs_scale = torch.load(obs_file)
+        self.obs_times = obs_times
+        self.data = obs_vals
+        self.obs_idx = (obs_times / self.dt).long()
+        self.obs_scale = obs_scale
+        self.p_y = D.normal.Normal(loc=self.data, scale=self.obs_scale)
+
+        # Load p(x_0) info
+        self.p_x0 = torch.load(x0_file)
 
     def load_theta(self, theta_file):
         return {k: torch.tensor(v) for k, v in torch.load(theta_file).items()}
 
-    def sample(self, num_samples, theta, obs=True):
+    def sample(self, num_samples, theta, obs_times=None, obs_error_scale=None, p_x0=None):
+        if p_x0 is None:
+            assert self.p_x0 is not None
+        else:
+            self.p_x0 = p_x0
+
         k_S, k_D, k_M = self.calc_k(theta, self.temps)
 
         x = torch.zeros((num_samples, self.N, self.state_dim))
@@ -95,8 +112,14 @@ class SCON(Model):
             x_prev = TruncatedNormal(loc=loc, scale=scale, a=0, b=float('inf')).sample()
             x[:, t, :] = x_prev
 
-        if obs:
-            p_y = D.normal.Normal(loc=x[:, self.obs_idx, :], scale=self.obs_scale)
+        if obs_times is not None:
+            self.obs_times = obs_times
+            self.obs_idx = (obs_times / self.dt).long()
+            CO2 = self.calc_CO2(x, theta)
+            obs_loc = torch.cat([x[:, self.obs_idx, :], CO2.unsqueeze(-1)], -1) # (num_samples, num_obs, obs_dim)
+            self.obs_scale = obs_error_scale * obs_loc.mean((0, 1)) # (obs_dim, )
+            
+            p_y = D.normal.Normal(loc=obs_loc, scale=self.obs_scale)
             y = p_y.sample()
             return x, y
         else:
@@ -107,6 +130,12 @@ class SCON(Model):
         k_D = arrhenius_temp_dep(theta['k_D_ref'], temps, theta['Ea_D'], self.temp_ref) #Apply vectorized temperature-dependent transformation to k_D_ref.
         k_M = arrhenius_temp_dep(theta['k_M_ref'], temps, theta['Ea_M'], self.temp_ref) #Apply vectorized temperature-dependent transformation to k_M_ref.
         return k_S, k_D, k_M
+
+    def calc_CO2(self, x, theta):
+        SOC, DOC, MBC = [tmp.squeeze(-1) for tmp in torch.chunk(x[:, self.obs_idx, :], self.state_dim, -1)]
+        k_S, k_D, k_M = self.calc_k(theta, self.temps[self.obs_idx])
+        CO2 = (k_S * SOC * (1 - theta['a_SD'])) + (k_D * DOC * (1 - theta['a_DS'])) + (k_M * MBC * (1 - theta['a_M']))
+        return CO2 # (num_samples, num_obs)
 
     def alpha(self, x, theta, i_S, i_D, k_S, k_D, k_M):
         # x.shape == (batch_size, T, state_dim) or (batch_size, T - 1, state_dim) or (batch_size, state_dim)
@@ -160,12 +189,7 @@ class SCON(Model):
         return ll
 
     def obs_log_prob(self, x, theta):
-        # y.shape == (num_obs, obs_dim)
-        SOC, DOC, MBC = [tmp.squeeze(-1) for tmp in torch.chunk(x[:, self.obs_idx, :], self.state_dim, -1)]
-        k_S, k_D, k_M = self.calc_k(theta, self.temps[self.obs_idx])
-        CO2 = (k_S * SOC * (1 - theta['a_SD'])) + (k_D * DOC * (1 - theta['a_DS'])) + (k_M * MBC * (1 - theta['a_M']))
-        
+        CO2 = self.calc_CO2(x, theta) # (num_samples, num_obs)
         loc = torch.cat([x[:, self.obs_idx, :], CO2.unsqueeze(-1)], -1)
         #p_y = D.multivariate_normal.MultivariateNormal(loc=loc, covariance_matrix=self.obs_cov)
-        return self.p_y.log_prob(loc).sum((-2, -1))
-
+        return self.p_y.log_prob(loc).sum((-2, -1)) # y.shape == (num_obs, obs_dim)

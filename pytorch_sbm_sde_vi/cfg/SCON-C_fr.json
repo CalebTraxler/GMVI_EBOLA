@@ -5,7 +5,7 @@
     "post_dist": "FullRank",
     "nat_grad": 0,
     "seed": 0,
-    "return_init": 0,
+    "save_init": 1,
     "print_every": 1000,
     "save_dir": "results/SCON-C/fr"
 }

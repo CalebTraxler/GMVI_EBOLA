@@ -17,6 +17,8 @@ class Model:
     def load_data(self, obs_file, x0_file):
         # Load observations data
         obs_times, obs_vals, obs_cov = torch.load(obs_file)
+        self.obs_times = obs_times
+        self.data = obs_vals
         self.obs_idx = (obs_times / self.dt).long()
         self.obs_cov = obs_cov
         self.p_y = D.multivariate_normal.MultivariateNormal(loc=obs_vals, covariance_matrix=self.obs_cov)
@@ -50,7 +52,40 @@ class Model:
         samples = self.sample(num_samples, theta) # samples.shape == (batch_size, T, state_dim)
         marginal_mean = samples.mean(0)
         marginal_std = samples.std(0)
-        return marginal_mean, marginal_std # / 10.0 (T, state_dim)
+        return marginal_mean, marginal_std / 2.0 # / 10.0 (T, state_dim)
+
+        # Init mean w/ linear interpolation of observations
+        #end_times = torch.cat((model.obs_times[1:], torch.tensor([model.N])))
+        #obs_every = ((end_times - model.obs_times) / model.dt).long()
+        #start = model.data.repeat_interleave(obs_every, dim=1)[:, :self.state_dim]
+        #end = torch.cat((model.data[1:, :], model.data[-1, :].unsqueeze(0))).repeat_interleave(obs_every, dim=1)[:, :self.state_dim]
+        #weight = torch.cat([torch.tensor(np.linspace(0, 1, t, endpoint=False), dtype=torch.float) for t in obs_every])
+        #mean_init = (start + weight * (end - start)).T # (T, state_dim)
+        #assert mean_init.shape == (T, state_dim)
+
+        # Init w/ diagonal Gaussian posterior
+        #samples = self.sample(num_samples, theta) # samples.shape == (batch_size, T, state_dim)
+        #mean_x = samples.mean(0)
+        #var_x = samples.var(0)
+        #var_y = torch.diag(self.obs_cov)
+
+        ## Precision or covariance
+        #tmp = 
+        #precision_init = 1.0 / var_x + 1.0 / var_y
+        #cov_init = 1.0 / precision_init
+
+        ## Mu or eta
+        #tmp = torch.zeros((self.N, self.state_dim))
+        #tmp[self.obs_idx] = precision_y * self.data
+        #eta_init = lambda_diag_x * mean_x + tmp
+
+        ## Init covariance w/ diagonal Gaussian posterior
+        #samples = self.sample(num_samples, theta) # samples.shape == (batch_size, T, state_dim)
+        #var_x = samples.var(0)
+        #var_y = torch.diag(self.obs_cov)
+        #var_init = (var_x * var_y) / (var_x + var_y)
+        #
+        #return mean_init, var_init # / 10.0 (T, state_dim)
 
     def sample(self, num_samples, theta, obs_idx=None, obs_cov=None, p_x0=None):
         if p_x0 is None:
