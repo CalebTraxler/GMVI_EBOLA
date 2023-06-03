@@ -8,7 +8,7 @@ def main(train_args):
     dt = 1.0
     obs_CO2 = True    # whether or not to use CO2 obs (True to use CO2, False o/w)
     state_dim = 3     # assumes that obs_ndim = state_ndim + 1, with the last dim being CO2
-    obs_error_scale = 0.05
+    obs_error_scale = 0.02
     sigma_x0_scale = 0.1
     temp_ref = 283
     temp_rise = 5     # High estimate of 5 celsius temperature rise by 2100. 
