@@ -49,6 +49,7 @@ class Model:
         return self.p_y.log_prob(x[:, self.obs_idx, :]).sum(-1)
 
     def init_post(self, num_samples, theta):
+        print('Drawing prior samples to init q(x)')
         samples = self.sample(num_samples, theta) # samples.shape == (batch_size, T, state_dim)
         marginal_mean = samples.mean(0)
         marginal_std = samples.std(0)
@@ -87,7 +88,7 @@ class Model:
         #
         #return mean_init, var_init # / 10.0 (T, state_dim)
 
-    def sample(self, num_samples, theta, obs_idx=None, obs_cov=None, p_x0=None):
+    def sample(self, num_samples, theta, obs_times=None, obs_cov=None, p_x0=None):
         if p_x0 is None:
             assert self.p_x0 is not None
         else:
@@ -106,8 +107,9 @@ class Model:
                 x_prev = D.multivariate_normal.MultivariateNormal(loc=loc, covariance_matrix=cov).sample()
             x[:, t, :] = x_prev
 
-        if obs_idx is not None:
-            self.obs_idx = obs_idx
+        if obs_times is not None:
+            self.obs_times = obs_times
+            self.obs_idx = (obs_times / self.dt).long()
             self.obs_cov = obs_cov if obs_cov is not None else torch.eye(self.state_dim)
             p_y = D.multivariate_normal.MultivariateNormal(loc=x[:, self.obs_idx, :], covariance_matrix=self.obs_cov)
             y = p_y.sample()

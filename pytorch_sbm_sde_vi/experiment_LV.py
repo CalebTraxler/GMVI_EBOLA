@@ -4,8 +4,8 @@ from models import LotkaVolterra
 from advi_utils import train
 
 def main(train_args):
-    T = 100
-    dt = 1.0
+    T = 40
+    dt = 0.1
 
     # Initialize model
     model = LotkaVolterra(T, dt)
@@ -21,10 +21,11 @@ def main(train_args):
     save_dir = train_args['save_dir']
     loss_file = '{}/losses.pt'.format(save_dir)
     q_x_file = '{}/q_x.pt'.format(save_dir)
+    init_file = '{}/q_x_init.pt'.format(save_dir)
     time_file = '{}/times.pt'.format(save_dir)
  
     in_filenames = load_dir, obs_file, theta_file, x0_file
-    out_filenames = save_dir, loss_file, q_x_file, time_file
+    out_filenames = save_dir, loss_file, q_x_file, init_file, time_file
 
     train(train_args, model, in_filenames, out_filenames)
 

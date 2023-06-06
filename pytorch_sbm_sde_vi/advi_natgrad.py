@@ -803,7 +803,7 @@ class SoftplusInvTransform(Transform):
 
     def inv(self, y, threshold=20): # softplus: y is unconstrained -> x is constrained
         # reverts to identity if input > 20
-        return F.softplus(y, threshold=threshold) #torch.log1p(torch.exp(y)) #torch.log(1 + torch.exp(y))
+        return F.softplus(y, threshold=threshold) + 1e-4 #torch.log1p(torch.exp(y)) #torch.log(1 + torch.exp(y))
 
 class LogitTransform(Transform):
     def __init__(self, lower=0, upper=1):

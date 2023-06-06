@@ -5,7 +5,7 @@
     "post_dist": "GaussMarkovCholesky",
     "nat_grad": 0,
     "seed": 0,
-    "return_init": 0,
+    "return_init": 1,
     "print_every": 1000,
-    "save_dir": "results/LV/gmfb"
+    "save_dir": "results/SCON-C/gmfb"
 }

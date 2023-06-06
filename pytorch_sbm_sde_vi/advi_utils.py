@@ -15,14 +15,15 @@ def parse_train_args(train_args):
                  'FullRank': FullRank,
                  'MeanField': MeanField}[train_args['post_dist']]
     nat_grad = bool(train_args['nat_grad'])
+    init_scale = train_args['init_scale']
     seed = train_args['seed']
     save_init = bool(train_args['save_init'])
     print_every = train_args['print_every']
-    return lr, num_iters, num_samples, post_dist, nat_grad, seed, save_init, print_every
+    return lr, num_iters, num_samples, post_dist, nat_grad, init_scale, seed, save_init, print_every
 
-def init(model, post_dist, theta): # T, dt, state_dim, obs_model, prior_scale_x, X_POST_DIST
+def init(model, post_dist, theta, init_scale): # T, dt, state_dim, obs_model, prior_scale_x, X_POST_DIST
     if model.init_mean is not None and model.init_stddev is not None:
-        marginal_mean, marginal_stddev = model.init_mean, model.init_stddev
+        marginal_mean, marginal_stddev = model.init_mean, model.init_stddev / init_scale
     else:
         marginal_mean, marginal_stddev = model.init_post(100, theta)
     #if post_dist == GaussMarkovCholesky:
@@ -68,7 +69,7 @@ def init(model, post_dist, theta): # T, dt, state_dim, obs_model, prior_scale_x,
         raise NotImplementedError
 
 def train(train_args, model, in_filenames, out_filenames):
-    lr, num_iters, num_samples, post_dist, nat_grad, seed, save_init, print_every = parse_train_args(train_args)
+    lr, num_iters, num_samples, post_dist, nat_grad, init_scale, seed, save_init, print_every = parse_train_args(train_args)
     load_dir, obs_file, theta_file, x0_file = in_filenames
     save_dir, loss_file, q_x_file, init_file, time_file = out_filenames
 
@@ -89,7 +90,7 @@ def train(train_args, model, in_filenames, out_filenames):
     theta = model.load_theta(theta_file)
 
     # Initialize posterior q(x)
-    q_x = post_dist(*init(model, post_dist, theta))
+    q_x = post_dist(*init(model, post_dist, theta, init_scale))
     print('Using variational distribution', q_x.__class__.__name__)
     if save_init:
         torch.save((q_x, model), init_file)

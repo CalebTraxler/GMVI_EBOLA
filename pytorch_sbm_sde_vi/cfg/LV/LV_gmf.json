@@ -2,10 +2,11 @@
     "lr": 0.1,
     "num_iters": 10000,
     "num_samples": 100,
-    "post_dist": "MeanField",
+    "post_dist": "GaussMarkov",
     "nat_grad": 0,
     "seed": 0,
-    "return_init": 0,
+    "save_init": 1,
     "print_every": 1000,
-    "save_dir": "results/LV/mf"
+    "save_dir": "results/LV/gmf",
+    "init_scale": 10.0
 }

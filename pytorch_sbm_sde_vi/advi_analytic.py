@@ -438,11 +438,11 @@ class IdentityTransform(Transform):
         return y
 
 class SoftplusInvTransform(Transform):
-    def forward(self, x):
+    def forward(self, x, threshold=20):
         #lt20 = torch.log(torch.expm1(x)) * (x <= 20)
         #gt20 = x * (x > 20)
         y = torch.log(torch.expm1(x))
-        y[x > 20] = x[x>20]
+        y[x > threshold] = x[x > threshold]
         return y #torch.log(torch.expm1(x)) #torch.log(torch.exp(x) - 1)
 
     def log_abs_det_jacobian(self, x):
@@ -452,9 +452,9 @@ class SoftplusInvTransform(Transform):
         #a = LowerBound.apply(-torch.expm1(-x), finfo.tiny)
         return -torch.log(-torch.expm1(-x)) # * (x <= 20), x - torch.log(torch.exp(x) - 1)
 
-    def inv(self, y): # softplus: y is unconstrained -> x is constrained
+    def inv(self, y, threshold=20): # softplus: y is unconstrained -> x is constrained
         # reverts to identity if input > 20
-        return F.softplus(y) #torch.log1p(torch.exp(y)) #torch.log(1 + torch.exp(y))
+        return F.softplus(y, threshold=threshold) + 1e-4 #torch.log1p(torch.exp(y)) #torch.log(1 + torch.exp(y))
 
 class LogitTransform(Transform):
     def __init__(self, lower=0, upper=1):
