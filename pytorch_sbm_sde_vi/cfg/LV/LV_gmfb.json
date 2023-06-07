@@ -1,5 +1,5 @@
 {
-    "lr": 0.01,
+    "lr": 0.001,
     "num_iters": 10000,
     "num_samples": 100,
     "x_post_dist": "GaussMarkovCholesky",
