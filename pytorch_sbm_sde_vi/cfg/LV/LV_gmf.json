@@ -6,8 +6,8 @@
     "theta_post_dist": "MeanField",
     "fix_theta": 1,
     "nat_grad": 0,
-    "seed": [1, 2, 3, 4],
-    "init_scale_mult": [0.8, 0.6, 0.4, 0.2],
+    "seed": [1, 2, 3, 4, 5],
+    "init_scale_mult": [6, 10, 20, 40, 80],
     "print_every": 1000,
     "save_dir": "results/LV/gmf1"
 }

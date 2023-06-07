@@ -1,0 +1,13 @@
+{
+    "lr": 0.1,
+    "num_iters": 10000,
+    "num_samples": 100,
+    "x_post_dist": "GaussMarkov",
+    "theta_post_dist": "MeanField",
+    "fix_theta": 1,
+    "nat_grad": 0,
+    "seed": [5, 6, 7],
+    "init_scale_mult": [20, 40, 80],
+    "print_every": 1000,
+    "save_dir": "results/SIR/gmf1"
+}
