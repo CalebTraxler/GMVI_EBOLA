@@ -1,33 +1,45 @@
+import copy
 import os
 import time
+import traceback
 import torch
 #from tqdm import tqdm
 from torch import optim
+from torch import distributions as D
+from LogitNormal import *
 from advi_natgrad import GaussMarkovCholesky
 from advi_analytic import GaussMarkov, FullRank, MeanField
 
 def parse_train_args(train_args):
+    dist_map = {'GaussMarkovCholesky': GaussMarkovCholesky,
+        'GaussMarkov': GaussMarkov,
+        'FullRank': FullRank,
+        'MeanField': MeanField}
+
     lr = train_args['lr']
     num_iters = train_args['num_iters']
     num_samples = train_args['num_samples']
-    post_dist = {'GaussMarkovCholesky': GaussMarkovCholesky,
-                 'GaussMarkov': GaussMarkov,
-                 'FullRank': FullRank,
-                 'MeanField': MeanField}[train_args['post_dist']]
+    x_post_dist = dist_map[train_args['x_post_dist']]
+    theta_post_dist = dist_map[train_args['theta_post_dist']]
+    fix_theta = bool(train_args['fix_theta'])
     nat_grad = bool(train_args['nat_grad'])
-    init_scale = train_args['init_scale']
+    init_scale_mult = train_args['init_scale_mult']
     seed = train_args['seed']
-    save_init = bool(train_args['save_init'])
     print_every = train_args['print_every']
-    return lr, num_iters, num_samples, post_dist, nat_grad, init_scale, seed, save_init, print_every
+    return lr, num_iters, num_samples, x_post_dist, theta_post_dist, fix_theta, nat_grad, init_scale_mult, seed, print_every
 
-def init(model, post_dist, theta, init_scale): # T, dt, state_dim, obs_model, prior_scale_x, X_POST_DIST
-    if model.init_mean is not None and model.init_stddev is not None:
-        marginal_mean, marginal_stddev = model.init_mean, model.init_stddev / init_scale
-    else:
-        marginal_mean, marginal_stddev = model.init_post(100, theta)
+def init_theta(model, post_dist, init_params):
+    return post_dist(**init_params)
+
+def init_x(model, post_dist, init_params, init_scale_mult): # T, dt, state_dim, obs_model, prior_scale_x, X_POST_DIST
+    #if init_x_params is not None:
+    #    marginal_mean, marginal_stddev = init_x_params[0], init_x_params[1] * init_scale_mult
+    #else:
+    #    marginal_mean, marginal_stddev = model.init_post(100, theta)
     #if post_dist == GaussMarkovCholesky:
     #    marginal_stddev = torch.tensor([0.4, 0.03, 0.06]) * torch.ones_like(marginal_stddev)
+    
+    marginal_mean, marginal_stddev = init_params[0], init_params[1] * init_scale_mult
     transform = model.transform
     T, state_dim = marginal_mean.shape
     
@@ -68,32 +80,45 @@ def init(model, post_dist, theta, init_scale): # T, dt, state_dim, obs_model, pr
     else:
         raise NotImplementedError
 
-def train(train_args, model, in_filenames, out_filenames):
-    lr, num_iters, num_samples, post_dist, nat_grad, init_scale, seed, save_init, print_every = parse_train_args(train_args)
-    load_dir, obs_file, theta_file, x0_file = in_filenames
-    save_dir, loss_file, q_x_file, init_file, time_file = out_filenames
+def run_experiments(train_args, model, in_filenames, save_dir):
+    lr, num_iters, num_samples, x_post_dist, theta_post_dist, fix_theta, nat_grad, init_scale_mult_list, seed_list, print_every = parse_train_args(train_args)
+    #load_dir, obs_file, theta_file, x0_file = in_filenames
+
+    assert len(init_scale_mult_list) == len(seed_list)
+    num_experiments = len(seed_list)
+    for i, (init_scale_mult, seed) in enumerate(zip(init_scale_mult_list, seed_list)):
+        args = lr, num_iters, num_samples, x_post_dist, theta_post_dist, fix_theta, nat_grad, init_scale_mult, seed, print_every
+        print('Running experiment with seed: {}, scale: {} ({} out of {})'.format(seed, init_scale_mult, i, num_experiments))
+        try:
+            train(args, model, in_filenames, save_dir)
+        except Exception as e:
+            # Record error log
+            print('Error with seed: {}, scale: {} ({})'.format(seed, init_scale_mult, e))
+            traceback.print_stack()
+
+def train(args, model, in_filenames, save_dir):
+    lr, num_iters, num_samples, x_post_dist, theta_post_dist, fix_theta, nat_grad, init_scale_mult, seed, print_every = args
+    #load_dir, obs_file, theta_file, x0_file = in_filenames
 
     torch.manual_seed(seed)
-    T, state_dim, obs_dim = model.N, model.state_dim, model.obs_dim
-
-    if not os.path.exists(save_dir):
-        os.makedirs(save_dir)
+    T, state_dim, obs_dim = model.N, model.state_dim, model.obs_dim    
 
     # Load data
-    print('Loading data from', obs_file)
-    #obs_times, obs_vals, obs_errors = csv_to_obs_df(obs_file, obs_ndim, T, obs_error_scale)
-    #obs_vals = obs_vals.T
-    model.load_data(obs_file, x0_file)
-    #print('Shape of obs_vals:', obs_vals.shape)
+    print('Loading data')
+    init_x_params, init_theta_params = model.load_data(in_filenames)
 
-    # Load theta
-    theta = model.load_theta(theta_file)
+    # Load fixed theta or initialize posterior q(theta)
+    if fix_theta:
+        theta = init_theta_params
+    else:
+        q_theta = init_theta(model, theta_post_dist, init_theta_params)
 
     # Initialize posterior q(x)
-    q_x = post_dist(*init(model, post_dist, theta, init_scale))
+    q_x = x_post_dist(*init_x(model, x_post_dist, init_x_params, init_scale_mult))
     print('Using variational distribution', q_x.__class__.__name__)
-    if save_init:
-        torch.save((q_x, model), init_file)
+    
+    # Save initial state of q(x)
+    q_x_init = copy.deepcopy(q_x)
 
     #Record loss throughout training
     losses = []
@@ -101,19 +126,36 @@ def train(train_args, model, in_filenames, out_filenames):
     t0 = time.time()
 
     #Initialize optimizers
-    if nat_grad:
-        optimizer = optim.SGD(q_x.parameters(), lr=lr)
+    if fix_theta:
+        params = q_x.parameters()
     else:
-        optimizer = optim.Adagrad(q_x.parameters(), lr=lr)
+        params = list(q_x.parameters()) + list(q_theta.parameters())
+
+    if nat_grad:
+        optimizer = optim.SGD(params, lr=lr)
+    else:
+        optimizer = optim.Adagrad(params, lr=lr)
     
     #Training loop
     #with tqdm(total = num_iters, desc = f'Learning SDE and hidden parameters.', position = -1) as tq:
     for it in range(num_iters + 1):
         optimizer.zero_grad()
+
+        if fix_theta:
+            log_abs_det_jac_theta, entropy_theta, log_p_theta = torch.zeros(3)
+        else:
+            # Sample theta ~ q(theta)
+            theta, log_abs_det_jac_theta, entropy_theta = q_theta(num_samples) # theta.shape == (batch_size, num_params)
+            #theta_dict = {param_names[i]: theta[:, i] for i in range(len(param_names))}
+            assert log_abs_det_jac_theta.shape == (num_samples, )
+
+            # Compute log p(theta)
+            log_p_theta = model.theta_log_prob(theta)
+            assert log_p_theta.shape == (num_samples, )
         
         # Sample x ~ q(x)
-        if post_dist == GaussMarkovCholesky:
-            nat_params, mean_params, x, log_abs_det_jac_x, entropy_x = q_x(num_samples)
+        if x_post_dist == GaussMarkovCholesky:
+            nat_params_x, mean_params_x, x, log_abs_det_jac_x, entropy_x = q_x(num_samples)
         else:
             x, log_abs_det_jac_x, entropy_x = q_x(num_samples)
         x = x.reshape((num_samples, T, state_dim))
@@ -128,8 +170,9 @@ def train(train_args, model, in_filenames, out_filenames):
         assert log_p_y.shape == (num_samples, )
     
         # Compute negative ELBO loss
-        loss = - log_p_x.mean() - log_p_y.mean() - log_abs_det_jac_x.mean() - entropy_x
-        
+        loss = -log_p_theta.mean() - log_abs_det_jac_theta.mean() - entropy_theta - \
+            log_p_x.mean() - log_p_y.mean()  - log_abs_det_jac_x.mean() - entropy_x
+
         # Record (minibatch) loss
         losses.append(loss.item())
         
@@ -154,7 +197,7 @@ def train(train_args, model, in_filenames, out_filenames):
             
             # Replace gradient w/ natural gradient
             if nat_grad:
-                q_x.update_nat_grad(nat_params, mean_params)
+                q_x.update_nat_grad(nat_params_x, mean_params_x)
                 
             optimizer.step()
             times.append(time.time() - t0)
@@ -168,7 +211,18 @@ def train(train_args, model, in_filenames, out_filenames):
 
     # Save results
     print('Saving output to', save_dir)
-    torch.save(losses, loss_file)
-    torch.save(q_x, q_x_file)
-    torch.save(times, time_file)
+    if not os.path.exists(save_dir):
+        os.makedirs(save_dir)
+    out_dict = {'losses': losses,
+                'times': times,
+                'q_x_init': q_x_init,
+                'q_x': q_x,
+                'model': model}
+    if not fix_theta:
+        out_dict['q_theta': q_theta]
+
+    torch.save(out_dict, '{}/seed{}_init{}.pt'.format(save_dir, seed, init_scale_mult))
+    #torch.save(losses, loss_file)
+    #torch.save(q_x, q_x_file)
+    #torch.save(times, time_file)
     #return q_x, obs_model, SBM_SDE, losses, times

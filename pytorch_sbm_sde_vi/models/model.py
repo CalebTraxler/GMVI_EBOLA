@@ -14,7 +14,11 @@ class Model:
         self.init_mean = None
         self.init_stddev = None
 
-    def load_data(self, obs_file, x0_file):
+    # Should load_data and load_theta be one function?
+    def load_data(self, files): # self, obs_file, x0_file, init_file, theta_file
+        print(len(files))
+        obs_file, theta_file, x0_file = files
+        
         # Load observations data
         obs_times, obs_vals, obs_cov = torch.load(obs_file)
         self.obs_times = obs_times
@@ -23,11 +27,17 @@ class Model:
         self.obs_cov = obs_cov
         self.p_y = D.multivariate_normal.MultivariateNormal(loc=obs_vals, covariance_matrix=self.obs_cov)
 
-        # Load p(x_0) info
-        self.p_x0, self.init_mean, self.init_stddev = torch.load(x0_file)
+        # Load p(x_0) and q(x) init info
+        self.p_x0, init_mean, init_stddev = torch.load(x0_file)
+        init_x_params = (init_mean, init_stddev)
 
-    def load_theta(self, theta_file):
-        return torch.load(theta_file)
+        # Load theta
+        init_theta_params = torch.load(theta_file)
+
+        return init_x_params, init_theta_params
+
+    def theta_log_prob(self, theta): # theta.shape == (num_samples, num_params)
+        return self.p_theta.log_prob(theta).sum(-1)
 
     def sde_log_prob(self, x, theta):
         # x.shape == (batch_size, T, state_dim), theta.shape == (num_params, )

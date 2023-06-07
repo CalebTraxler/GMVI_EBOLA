@@ -818,7 +818,7 @@ class LogitTransform(Transform):
     def log_abs_det_jacobian(self, x): # x is constrained
         #finfo = torch.finfo(x.dtype)
         #a = LowerBound.apply(x - self.lower, finfo.tiny)
-        #b = LowerBound.apply(self.upper - x, finfo.tiny) 
+        #b = LowerBound.apply(self.upper - x, finfo.tiny)
         return torch.log(self.upper - self.lower) - torch.log(x - self.lower) - torch.log(self.upper - x)
 
     def inv(self, y): # y is unconstrained -> x is constrained
