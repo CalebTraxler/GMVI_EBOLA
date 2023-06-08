@@ -88,7 +88,7 @@ def run_experiments(train_args, model, in_filenames, save_dir):
     num_experiments = len(seed_list)
     for i, (init_scale_mult, seed) in enumerate(zip(init_scale_mult_list, seed_list)):
         args = lr, num_iters, num_samples, x_post_dist, theta_post_dist, fix_theta, nat_grad, init_scale_mult, seed, print_every
-        print('Running experiment with seed: {}, scale: {} ({} out of {})'.format(seed, init_scale_mult, i, num_experiments))
+        print('Running experiment with seed: {}, scale: {} ({} out of {})'.format(seed, init_scale_mult, i + 1, num_experiments))
         try:
             train(args, model, in_filenames, save_dir)
         except Exception as e:
@@ -217,7 +217,8 @@ def train(args, model, in_filenames, save_dir):
                 'times': times,
                 'q_x_init': q_x_init,
                 'q_x': q_x,
-                'model': model}
+                'model': model,
+                'train_args': args}
     if not fix_theta:
         out_dict['q_theta': q_theta]
 

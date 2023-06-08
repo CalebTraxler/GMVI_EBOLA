@@ -16,7 +16,6 @@ class Model:
 
     # Should load_data and load_theta be one function?
     def load_data(self, files): # self, obs_file, x0_file, init_file, theta_file
-        print(len(files))
         obs_file, theta_file, x0_file = files
         
         # Load observations data
