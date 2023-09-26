@@ -1,10 +1,20 @@
 import torch
 from torch import distributions as D
 from torch.distributions import constraints
+from torch._C import _LinAlgError
 from torch import nn
-from torch.nn import functional as F
 from torch.autograd import forward_ad as fwAD
 import numpy as np
+from transform import *
+
+def cholesky(x):
+    x = (x + x.mT) / 2.0
+    try:
+        return torch.linalg.cholesky(x)
+    except _LinAlgError:
+        eigvals = torch.linalg.eigh(x)[0]
+        print('Input not PD, forcing Cholesky, eigvals <= 0:', eigvals[eigvals <= 0])
+        return torch.linalg.cholesky_ex(x)[0]
 
 class ADVI(nn.Module):
     def __init__(self, transform=None):
@@ -208,23 +218,21 @@ class UnivariateGaussMarkovCholesky(ADVI):
         super().__init__(transform)
         self.dist = D.normal.Normal
         self.T = init_info.shape[0]
-        self.arg_constraints = {'chol_diag': constraints.positive}
+        #self.arg_constraints = {'chol_diag': constraints.positive}
+        self.arg_transforms = {'chol_diag': SoftplusTransform()}
 
         # Initialize information (inv(covariance) * loc) parameters
         self.info = nn.Parameter(init_info) # (T, )
 
         # Initialize precision (inv(covariance)) parameters
-        unconstrained_chol_diag = D.transform_to(self.arg_constraints['chol_diag']).inv(init_chol_diag)
+        unconstrained_chol_diag = self.arg_transforms['chol_diag'].inv(init_chol_diag)
         self.chol_diag = nn.Parameter(unconstrained_chol_diag) # (T, )
         self.chol_off = nn.Parameter(init_chol_off) # (T, )
 
     # Maps unconstrained Cholesky of Lambda -> -0.5 * Lambda
     def unc_to_nat(self, unconstrained_chol_diag, chol_off):
         # Transform diagonal entries to their constrained values
-        chol_diag = D.transform_to(self.arg_constraints['chol_diag'])(unconstrained_chol_diag)
-        #chol_diag = unc_chol_diag.tril(-1) + torch.nn.functional.softplus(unc_chol_diag.diagonal(dim1=-2, dim2=-1)).diag_embed()
-        # Add eps to diag to ensure numerical stability
-        #chol_diag += eps * torch.eye(state_dim)
+        chol_diag = self.arg_transforms['chol_diag'](unconstrained_chol_diag)
 
         # Calculate Lambda
         #lambda_diag = torch.cat((chol_diag[0]**2, chol_diag[1:]**2 + chol_off**2))
@@ -255,7 +263,7 @@ class UnivariateGaussMarkovCholesky(ADVI):
         chol_off = torch.stack(chol_off)
         
         # Transform to unconstrained diagonal entries
-        unconstrained_chol_diag = D.transform_to(self.arg_constraints['chol_diag']).inv(chol_diag)
+        unconstrained_chol_diag = self.arg_transforms['chol_diag'].inv(chol_diag)
 
         return unconstrained_chol_diag, chol_off
 
@@ -395,7 +403,8 @@ class GaussMarkovCholesky(ADVI):
         super().__init__(transform)
         self.dist = D.normal.Normal # or D.multivariate_normal.MultivariateNormal?
         self.T, self.state_dim = init_info.shape
-        self.arg_constraints = {'chol_diag': constraints.lower_cholesky}
+        #self.arg_constraints = {'chol_diag': constraints.lower_cholesky}
+        self.arg_transforms = {'chol_diag': LowerCholeskyTransform(SoftplusTransform())}
         # TODO: Validate args
         assert torch.all(constraints.lower_cholesky.check(init_chol_diag))
 
@@ -403,24 +412,26 @@ class GaussMarkovCholesky(ADVI):
         self.info = nn.Parameter(init_info) # (T, state_dim)
 
         # Initialize precision (inv(covariance)) parameters
-        unconstrained_chol_diag = D.transform_to(self.arg_constraints['chol_diag']).inv(init_chol_diag)
+        unconstrained_chol_diag = self.arg_transforms['chol_diag'].inv(init_chol_diag)
         self.chol_diag = nn.Parameter(unconstrained_chol_diag) # (T, state_dim, state_dim)
         self.chol_off = nn.Parameter(init_chol_off) # (T - 1, state_dim, state_dim)
         #self.chol_diag = torch.tensor(unconstrained_chol_diag, requires_grad=True) # (T, )
         #self.chol_off = torch.tensor(init_chol_off, requires_grad=True) # (T, )
 
         ### DEBUG ###
-        self.eta = None
-        self.neg_half_lambda_diag = None
-        self.neg_half_lambda_off = None
-        self.mu_grad = None
-        self.e_x_sq_grad = None
-        self.e_x_pair_grad = None
+        #self.eta = None
+        #self.neg_half_lambda_diag = None
+        #self.neg_half_lambda_off = None
+        #self.mu_grad = None
+        #self.e_x_sq_grad = None
+        #self.e_x_pair_grad = None
 
     # Maps unconstrained Cholesky of Lambda -> -0.5 * Lambda
     def unc_to_nat(self, unconstrained_chol_diag, chol_off):
         # Transform diagonal blocks to their constrained values (i.e. lower Cholesky)
-        chol_diag = D.transform_to(self.arg_constraints['chol_diag'])(unconstrained_chol_diag)
+        chol_diag = self.arg_transforms['chol_diag'](unconstrained_chol_diag)
+        #print(torch.any(chol_diag.diagonal(dim1=-2, dim2=-1) < 1e-4))
+        #chol_diag += eps * torch.eye(self.state_dim)
 
         # Calculate Lambda
         tmp = torch.cat((torch.zeros((1, self.state_dim, self.state_dim)), torch.matmul(chol_off, chol_off.mT)), dim=0)
@@ -457,7 +468,7 @@ class GaussMarkovCholesky(ADVI):
     # Maps -0.5 Lambda -> unconstrained Cholesky of Lambda
     def nat_to_unc(self, neg_half_lambda_diag, neg_half_lambda_off):
         # Calculate Lambda from -0.5 Lambda (the natural parameter)
-        lambda_diag = -2 * (neg_half_lambda_diag + neg_half_lambda_diag.tril(-1).mT)
+        lambda_diag = -2 * (neg_half_lambda_diag.tril() + neg_half_lambda_diag.tril(-1).mT)
         lambda_off = -2 * neg_half_lambda_off
         
         # Calculate (constrained) chol_diag and chol_off
@@ -474,7 +485,8 @@ class GaussMarkovCholesky(ADVI):
         assert torch.all(constraints.lower_cholesky.check(chol_diag))
         
         # Transform to unconstrained diagonal entries
-        unconstrained_chol_diag = D.transform_to(self.arg_constraints['chol_diag']).inv(chol_diag)
+        #unconstrained_chol_diag = D.transform_to(self.arg_constraints['chol_diag']).inv(chol_diag)
+        unconstrained_chol_diag = self.arg_transforms['chol_diag'].inv(chol_diag)
 
         return unconstrained_chol_diag, chol_off
 
@@ -505,24 +517,13 @@ class GaussMarkovCholesky(ADVI):
 #
     #    return unconstrained_chol_diag, chol_off
 
-    def softplus(self, x, threshold=20):
-        #lt20 = torch.log(torch.expm1(x)) * (x <= 20)
-        #gt20 = x * (x > 20)
-        y = torch.log(torch.expm1(x))
-        y[x > threshold] = x[x > threshold]
-        return y #torch.log(torch.expm1(x)) #torch.log(torch.exp(x) - 1)
-
-    def softplus_inv(self, y, threshold=20): # softplus: y is unconstrained -> x is constrained
-        # reverts to identity if input > 20
-        return F.softplus(y, threshold=threshold) #torch.log1p(torch.exp(y)) #torch.log(1 + torch.exp(y))
-
     def nat_params(self):
         lambda_diag, lambda_off = self.unc_to_nat(self.chol_diag, self.chol_off)
         return self.info, lambda_diag, lambda_off # (T, state_dim), (T, state_dim, state_dim), (T - 1, state_dim, state_dim)
 
     def expectations(self, nat_params):
         eta, neg_half_lambda_diag, neg_half_lambda_off = nat_params # eta.shape == (T, state_dim)
-        lambda_diag = -2 * (neg_half_lambda_diag + neg_half_lambda_diag.tril(-1).mT) # (T, state_dim, state_dim)
+        lambda_diag = -2 * (neg_half_lambda_diag.tril() + neg_half_lambda_diag.tril(-1).mT) # (T, state_dim, state_dim)
         lambda_off = -2 * neg_half_lambda_off # (T - 1, state_dim, state_dim)
         #print(lambda_diag, lambda_off)
 
@@ -545,7 +546,10 @@ class GaussMarkovCholesky(ADVI):
         big_M = big_F # (state_dim, state_dim)
         little_m = little_f # (state_dim, )
         sigma = torch.linalg.inv(big_M) # (state_dim, state_dim)
+        sigma = (sigma + sigma.T) / 2.0
         mu = sigma @ little_m # (state_dim, )
+        #if not torch.all(torch.isfinite(mu)):
+        #    print(self.T - 1, mu, sigma, little_m)
         sigma_list = [sigma]
         mu_list = [mu]
         sigma_pair_list = []
@@ -553,9 +557,16 @@ class GaussMarkovCholesky(ADVI):
             big_C = big_M - big_F_list[t+1] + lambda_diag[t+1]
             tmp = torch.linalg.solve(big_C, lambda_off[t].T, left=False) # lambda_off[t].T @ torch.linalg.inv(big_C)
             big_M = big_F_list[t] - tmp @ lambda_off[t]
+            #if not torch.all(torch.isfinite(big_M)):
+            #    print(t, big_M, big_F_list[t], tmp, lambda_off[t])
             little_m = little_f_list[t] - tmp @ (little_m - little_f_list[t+1] + eta[t+1])
             sigma = torch.linalg.inv(big_M)
+            sigma = (sigma + sigma.T) / 2.0
+            #if not torch.all(torch.isfinite(sigma)):
+            #    print(t, sigma, big_M)
             mu = sigma @ little_m
+            #if not torch.all(torch.isfinite(mu)):
+            #    print(t, mu, sigma, little_m)
             sigma_pair = -sigma @ tmp # upper off diagonal covariance submatrix
             mu_list.append(mu)
             sigma_list.append(sigma)
@@ -571,13 +582,16 @@ class GaussMarkovCholesky(ADVI):
         e_x = mu + 0
 
         # Check constraints
-        ###DEBUG###print(sigma)
         try:
             assert torch.all(torch.isfinite(mu))
-            assert torch.all(constraints.positive_definite.check(sigma))
-            assert torch.all(torch.isfinite(sigma_pair))
         except:
-            print(sigma)
+            print('Mu not finite: ', mu[~torch.isfinite(mu)])
+        assert torch.all(torch.isfinite(sigma_pair))
+        try:            
+            assert torch.all(constraints.positive_definite.check(sigma))
+        except:
+            eigvals = torch.linalg.eigh(sigma)[0]
+            print('Sigma not PD, eigvals <= 0:', eigvals[eigvals <= 0], torch.allclose(sigma, sigma.mT))
 
         # Straight-through trick to compute natural gradients
         #mu = mu.detach() + self.info - self.info.detach()
@@ -605,12 +619,12 @@ class GaussMarkovCholesky(ADVI):
 
         dist = self.dist(loc=0.0, scale=torch.ones(self.T, self.state_dim)) # _standard_normal
         base = dist.sample((batch_size, ))         # (batch_size, T, state_dim)
-        sample = base[:, -1] @ torch.linalg.cholesky(sigma[-1]).T   # (batch_size, state_dim)
+        sample = base[:, -1] @ cholesky(sigma[-1]).T   # (batch_size, state_dim)
         sample_list = [sample]                     # (T, )
         for t in range(self.T - 2, -1, -1):
             tmp = torch.linalg.solve(sigma[t+1], sigma_pair[t], left=False) # sigma_pair[t] @ torch.linalg.inv(sigma[t+1])
             sample = sample @ tmp.T + \
-                base[:, t] @ torch.linalg.cholesky(sigma[t] - tmp @ sigma_pair[t].T).T
+                base[:, t] @ cholesky(sigma[t] - tmp @ sigma_pair[t].T).T
             sample_list.append(sample)
 
         # Set means
@@ -648,12 +662,12 @@ class GaussMarkovCholesky(ADVI):
             self.chol_diag.grad = fwAD.unpack_dual(dual_chol_diag).tangent
             self.chol_off.grad = fwAD.unpack_dual(dual_chol_off).tangent
 
-        self.eta = eta
-        self.neg_half_lambda_diag = neg_half_lambda_diag
-        self.neg_half_lambda_off = neg_half_lambda_off
-        self.mu_grad = mu.grad
-        self.e_x_sq_grad = e_x_sq.grad
-        self.e_x_pair_grad = e_x_pair.grad
+        #self.eta = eta
+        #self.neg_half_lambda_diag = neg_half_lambda_diag
+        #self.neg_half_lambda_off = neg_half_lambda_off
+        #self.mu_grad = mu.grad
+        #self.e_x_sq_grad = e_x_sq.grad
+        #self.e_x_pair_grad = e_x_pair.grad
 
 class FullRank(ADVI):
     def __init__(self, init_info=0, init_chol_lambda=1, transform=None):
@@ -718,11 +732,12 @@ class FullRank(ADVI):
         e_x = mu + 0
 
         # Check constraints
-        try:
-            assert torch.all(torch.isfinite(mu))
+        assert torch.all(torch.isfinite(mu))
+        try:            
             assert torch.all(constraints.positive_definite.check(sigma))
         except:
-            print('sigma', torch.all(constraints.positive_definite.check(sigma)), sigma)
+            eigvals = torch.linalg.eigh(sigma)[0]
+            print('Sigma not PD, eigvals <= 0:', eigvals[eigvals <= 0])
 
         # Straight-through trick to compute natural gradients
         e_x.retain_grad() 
@@ -771,62 +786,3 @@ class FullRank(ADVI):
             dual_chol_lambda = self.nat_to_unc(dual_lambda)
             assert fwAD.unpack_dual(dual_chol_lambda).tangent is not None
             self.chol_lambda.grad = fwAD.unpack_dual(dual_chol_lambda).tangent
-
-class Transform(nn.Module): # constrained -> unconstrained
-    def __init__(self):
-        super().__init__()
-
-class IdentityTransform(Transform):
-    def forward(self, x):
-        return x
-
-    def log_abs_det_jacobian(self, x):
-        return torch.zeros_like(x)
-
-    def inv(self, y):
-        return y
-
-class SoftplusInvTransform(Transform):
-    def forward(self, x, threshold=20):
-        #lt20 = torch.log(torch.expm1(x)) * (x <= 20)
-        #gt20 = x * (x > 20)
-        y = torch.log(torch.expm1(x))
-        y[x > threshold] = x[x > threshold]
-        return y #torch.log(torch.expm1(x)) #torch.log(torch.exp(x) - 1)
-
-    def log_abs_det_jacobian(self, x):
-        # if input > 20, return zero
-        # assert torch.expm1(-x)[x > 20] is all -1
-        #finfo = torch.finfo(x.dtype)
-        #a = LowerBound.apply(-torch.expm1(-x), finfo.tiny)
-        return -torch.log(-torch.expm1(-x)) # * (x <= 20), x - torch.log(torch.exp(x) - 1)
-
-    def inv(self, y, threshold=20): # softplus: y is unconstrained -> x is constrained
-        # reverts to identity if input > 20
-        return F.softplus(y, threshold=threshold) + 1e-4 #torch.log1p(torch.exp(y)) #torch.log(1 + torch.exp(y))
-
-class LogitTransform(Transform):
-    def __init__(self, lower=0, upper=1):
-        super().__init__()
-        self.upper = upper
-        self.lower = lower
-
-    def forward(self, x):
-        rescaled_x = 1.0 * (x - self.lower) / (self.upper - self.lower)
-        return torch.log(rescaled_x) - torch.log1p(-rescaled_x)
-
-    def log_abs_det_jacobian(self, x): # x is constrained
-        #finfo = torch.finfo(x.dtype)
-        #a = LowerBound.apply(x - self.lower, finfo.tiny)
-        #b = LowerBound.apply(self.upper - x, finfo.tiny)
-        return torch.log(self.upper - self.lower) - torch.log(x - self.lower) - torch.log(self.upper - x)
-
-    def inv(self, y): # y is unconstrained -> x is constrained
-        x = torch.sigmoid(y) #1/(1+torch.exp(-y))
-        x = (self.upper-self.lower)*x + self.lower
-
-        finfo = torch.finfo(x.dtype)
-        #x = LowerBound.apply(x, self.lower + finfo.tiny)
-        #x = -LowerBound.apply(-x, -self.upper + finfo.tiny)
-        x = x.clamp(min=self.lower + finfo.tiny, max=self.upper - finfo.eps)
-        return x

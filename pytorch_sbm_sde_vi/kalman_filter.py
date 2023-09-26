@@ -39,9 +39,9 @@ class KalmanFilter:
         if y_gap is None and y_idx is None:
             y_gap = 1 # fully observed
         if y is not None and y_gap is not None:
-            y_dict = {i: y[int(i / y_gap)] for i in range(0, self.N + 1, int(y_gap))}
+            y_dict = {int(i): y[int(i / y_gap)] for i in range(0, self.N + 1, int(y_gap))}
         elif y is not None and y_idx is not None:
-            y_dict = {i: y_i for i, y_i in zip(y_idx, y)}
+            y_dict = {int(i): y_i for i, y_i in zip(y_idx, y)}
         print(y_dict)
 
         if u is None:

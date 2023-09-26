@@ -5,7 +5,6 @@ import traceback
 import torch
 #from tqdm import tqdm
 from torch import optim
-from torch import distributions as D
 from LogitNormal import *
 from advi_natgrad import GaussMarkovCholesky
 from advi_analytic import GaussMarkov, FullRank, MeanField
@@ -31,7 +30,7 @@ def parse_train_args(train_args):
 def init_theta(model, post_dist, init_params):
     return post_dist(**init_params)
 
-def init_x(model, post_dist, init_params, init_scale_mult): # T, dt, state_dim, obs_model, prior_scale_x, X_POST_DIST
+def init_q_x(model, post_dist, init_params, init_scale_mult): # T, dt, state_dim, obs_model, prior_scale_x, X_POST_DIST
     #if init_x_params is not None:
     #    marginal_mean, marginal_stddev = init_x_params[0], init_x_params[1] * init_scale_mult
     #else:
@@ -39,43 +38,37 @@ def init_x(model, post_dist, init_params, init_scale_mult): # T, dt, state_dim, 
     #if post_dist == GaussMarkovCholesky:
     #    marginal_stddev = torch.tensor([0.4, 0.03, 0.06]) * torch.ones_like(marginal_stddev)
     
-    marginal_mean, marginal_stddev = init_params[0], init_params[1] * init_scale_mult
-    transform = model.transform
-    T, state_dim = marginal_mean.shape
+    #marginal_mean, marginal_stddev = init_params[0], init_params[1] * init_scale_mult
+    #transform = model.transform
+    #T, state_dim = marginal_mean.shape
     
     if post_dist == GaussMarkovCholesky: # forward-backward
-        chol_lambda_diag = torch.diag_embed(1.0 / marginal_stddev)
-        chol_lambda_off = torch.zeros((T - 1, state_dim, state_dim))
-        tmp = torch.cat((torch.zeros((1, state_dim, state_dim)), torch.matmul(chol_lambda_off, chol_lambda_off.mT)), dim=0)
-        lambda_diag = torch.matmul(chol_lambda_diag, chol_lambda_diag.mT) + tmp
-        eta = torch.matmul(lambda_diag, marginal_mean.unsqueeze(-1)).squeeze()
-        assert eta.shape == (T, state_dim) and chol_lambda_diag.shape == (T, state_dim, state_dim)
-        return eta, chol_lambda_diag, chol_lambda_off, transform
+        return GaussMarkovCholesky(**init_params)
     
-    elif post_dist == GaussMarkov: # forward-only
-        scale_tril = torch.diag_embed(marginal_stddev) # (T, state_dim, state_dim)
-        dynamics = torch.zeros((T, state_dim, state_dim))
-        assert scale_tril.shape == (T, state_dim, state_dim)
-        return marginal_mean, scale_tril, dynamics, transform
-    
-    elif post_dist == FullRank:
-        mu = marginal_mean.reshape(-1)
-        scale_tril = torch.diag(marginal_stddev.reshape(-1))
-        assert mu.shape == (T * state_dim, ) and scale_tril.shape == (T * state_dim, T * state_dim)
-        return mu, scale_tril, transform
-
-        # TODO: Use natural parameters
-        #chol_lambda_diag = torch.diag_embed(1.0 / marginal_stddev)
-        #chol_lambda_off = torch.zeros((T - 1, state_dim, state_dim))
-        #tmp = torch.cat((torch.zeros((1, state_dim, state_dim)), torch.matmul(chol_lambda_off, chol_lambda_off.mT)), dim=0)
-        #lambda_diag = torch.matmul(chol_lambda_diag, chol_lambda_diag.mT) + tmp
-        #eta = torch.matmul(lambda_diag, mu.unsqueeze(-1)).reshape(-1)
-        #chol_lambda = torch.diag((1.0 / marginal_stddev).reshape(-1))
-        #assert eta.shape == (T * state_dim, ) and chol_lambda.shape == (T * state_dim, T * state_dim)
-        #return eta, chol_lambda, transform
-
-    elif post_dist == MeanField:
-        return marginal_mean, marginal_stddev, transform
+    #elif post_dist == GaussMarkov: # forward-only
+    #    scale_tril = torch.diag_embed(marginal_stddev) # (T, state_dim, state_dim)
+    #    dynamics = torch.zeros((T, state_dim, state_dim))
+    #    assert scale_tril.shape == (T, state_dim, state_dim)
+    #    return marginal_mean, scale_tril, dynamics, transform
+    #
+    #elif post_dist == FullRank:
+    #    mu = marginal_mean.reshape(-1)
+    #    scale_tril = torch.diag(marginal_stddev.reshape(-1))
+    #    assert mu.shape == (T * state_dim, ) and scale_tril.shape == (T * state_dim, T * state_dim)
+    #    return mu, scale_tril, transform
+#
+    #    # TODO: Use natural parameters
+    #    #chol_lambda_diag = torch.diag_embed(1.0 / marginal_stddev)
+    #    #chol_lambda_off = torch.zeros((T - 1, state_dim, state_dim))
+    #    #tmp = torch.cat((torch.zeros((1, state_dim, state_dim)), torch.matmul(chol_lambda_off, chol_lambda_off.mT)), dim=0)
+    #    #lambda_diag = torch.matmul(chol_lambda_diag, chol_lambda_diag.mT) + tmp
+    #    #eta = torch.matmul(lambda_diag, mu.unsqueeze(-1)).reshape(-1)
+    #    #chol_lambda = torch.diag((1.0 / marginal_stddev).reshape(-1))
+    #    #assert eta.shape == (T * state_dim, ) and chol_lambda.shape == (T * state_dim, T * state_dim)
+    #    #return eta, chol_lambda, transform
+#
+    #elif post_dist == MeanField:
+    #    return marginal_mean, marginal_stddev, transform
     
     else:
         raise NotImplementedError
@@ -114,13 +107,13 @@ def train(args, model, in_filenames, save_dir):
         q_theta = init_theta(model, theta_post_dist, init_theta_params)
 
     # Initialize posterior q(x)
-    q_x = x_post_dist(*init_x(model, x_post_dist, init_x_params, init_scale_mult))
+    q_x = init_q_x(model, x_post_dist, init_x_params, init_scale_mult)
     print('Using variational distribution', q_x.__class__.__name__)
     
     # Save initial state of q(x)
     q_x_init = copy.deepcopy(q_x)
 
-    #Record loss throughout training
+    # Record loss throughout training
     losses = []
     times = [0]
     t0 = time.time()

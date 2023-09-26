@@ -16,7 +16,8 @@ def main(train_args):
     obs_file = '{}/data.pt'.format(load_dir)
     theta_file = '{}/theta.pt'.format(load_dir)
     x0_file = '{}/p_x0.pt'.format(load_dir)
-    in_filenames = obs_file, theta_file, x0_file
+    init_params_file = '{}/init_params.pt'.format(load_dir)
+    in_filenames = obs_file, theta_file, x0_file, init_params_file
 
     # Output files
     save_dir = train_args['save_dir']

@@ -1,7 +1,7 @@
 import torch
 from torch import distributions as D
 
-class Model:
+class Model():
     def __init__(self, T, dt, state_dim, obs_dim, transform):
         self.T = T
         self.dt = dt
@@ -16,7 +16,7 @@ class Model:
 
     # Should load_data and load_theta be one function?
     def load_data(self, files): # self, obs_file, x0_file, init_file, theta_file
-        obs_file, theta_file, x0_file = files
+        obs_file, theta_file, x0_file, init_params_file = files
         
         # Load observations data
         obs_times, obs_vals, obs_cov = torch.load(obs_file)
@@ -27,8 +27,10 @@ class Model:
         self.p_y = D.multivariate_normal.MultivariateNormal(loc=obs_vals, covariance_matrix=self.obs_cov)
 
         # Load p(x_0) and q(x) init info
-        self.p_x0, init_mean, init_stddev = torch.load(x0_file)
-        init_x_params = (init_mean, init_stddev)
+        self.p_x0 = torch.load(x0_file)
+
+        # Load q(x) initial variational parameters
+        init_x_params = torch.load(init_params_file) if init_params_file is not None else None
 
         # Load theta
         init_theta_params = torch.load(theta_file)
@@ -40,17 +42,32 @@ class Model:
 
     def sde_log_prob(self, x, theta):
         # x.shape == (batch_size, T, state_dim), theta.shape == (num_params, )
-        alpha = self.alpha(x[:, :-1, :], theta)
-        beta = self.beta(x[:, :-1, :], theta)
-        loc = x[:, :-1, :] + alpha * self.dt
-        cov = beta * self.dt
-        p_x = D.multivariate_normal.MultivariateNormal(loc=loc, covariance_matrix=cov)
+        alpha = self.alpha(x[..., :-1, :], theta)
+        beta = self.beta(x[..., :-1, :], theta)
+        loc = x[..., :-1, :] + alpha * self.dt
+        cov = beta * self.dt #+ torch.eye(self.state_dim) * 1e-4
+        x_base = D.multivariate_normal.MultivariateNormal(loc=loc, covariance_matrix=cov)        
+        x_dist = D.transformed_distribution.TransformedDistribution(x_base, self.transform)
 
         # Compute log p(x|theta) = log p(x_1:T|x0, theta) + log p(x0|theta)
-        ll = p_x.log_prob(x[:, 1:, :]).sum(-1)   # log p(x_1:T|x0, theta)
-        ll += self.p_x0.log_prob(x[:, 0, :])     # log p(x0|theta)
+        ll = x_dist.log_prob(x[..., 1:, :])     # log p(x_1:T|x0, theta), (num_samples, T - 1)
+        #ll1 = self.log_prob1(x[:, 1:, :], x_base)
+        #assert torch.allclose(ll.sum(-1), ll1.sum(-1))
+        
+        x0_dist = D.transformed_distribution.TransformedDistribution(self.p_x0, self.transform)
+        ll0 = x0_dist.log_prob(x[..., 0, :])     # log p(x0|theta), (num_samples, )
+        #ll01 = self.log_prob1(x[:, 0, :], self.p_x0)
+        #assert torch.allclose(ll0, ll01)
+        #print(torch.isnan(ll0).any())
 
-        return ll
+        ll_t = torch.cat((ll0.unsqueeze(-1), ll), dim=-1) # (num_samples, T)
+
+        return ll.sum(-1) + ll0, ll_t
+
+    #def log_prob1(self, x, base_dist):
+    #    transform = SoftplusInvTransform()
+    #    y = transform(x)
+    #    return base_dist.log_prob(y) + transform.log_abs_det_jacobian(x).sum(-1)
 
     def obs_log_prob(self, x, theta):
         #p_y = D.multivariate_normal.MultivariateNormal(loc=x[:, self.obs_idx, :], covariance_matrix=self.obs_cov)
@@ -97,31 +114,62 @@ class Model:
         #
         #return mean_init, var_init # / 10.0 (T, state_dim)
 
-    def sample(self, num_samples, theta, obs_times=None, obs_cov=None, p_x0=None):
+    def sample(self, num_samples, theta, obs_rate=None, obs_times=None, obs_idx=None, obs_scale=None, fix_obs_scale=True,
+               p_x0=None, verbose=False):
         if p_x0 is None:
             assert self.p_x0 is not None
         else:
             self.p_x0 = p_x0
 
+        # Generate latent states
         x = torch.zeros((num_samples, self.N, self.state_dim))
-        x_prev = self.p_x0.sample((num_samples, ))
-        while torch.any(x_prev <= 0):
-            x_prev = self.p_x0.sample((num_samples, ))
+        #x_prev = self.p_x0.sample((num_samples, ))
+        x_dist = D.transformed_distribution.TransformedDistribution(self.p_x0, self.transform)
+        x_prev = x_dist.sample((num_samples, ))
+        #while torch.any(x_prev <= 0):
+        #    x_prev = self.p_x0.sample((num_samples, ))
         x[:, 0, :] = x_prev
         for t in range(1, self.N):
             loc = x_prev + self.alpha(x_prev, theta) * self.dt
             cov = self.beta(x_prev, theta) * self.dt
-            x_prev = D.multivariate_normal.MultivariateNormal(loc=loc, covariance_matrix=cov).sample()
-            while torch.any(x_prev <= 0):
-                x_prev = D.multivariate_normal.MultivariateNormal(loc=loc, covariance_matrix=cov).sample()
+            #x_prev = D.multivariate_normal.MultivariateNormal(loc=loc, covariance_matrix=cov).sample()
+            x_base = D.multivariate_normal.MultivariateNormal(loc=loc, covariance_matrix=cov)
+            x_dist = D.transformed_distribution.TransformedDistribution(x_base, self.transform)
+            x_prev = x_dist.sample()
+            #while torch.any(x_prev <= 0):
+            #    if verbose: print(t)
+            #    x_prev = D.multivariate_normal.MultivariateNormal(loc=loc, covariance_matrix=cov).sample()
             x[:, t, :] = x_prev
 
-        if obs_times is not None:
-            self.obs_times = obs_times
-            self.obs_idx = (obs_times / self.dt).long()
-            self.obs_cov = obs_cov if obs_cov is not None else torch.eye(self.state_dim)
-            p_y = D.multivariate_normal.MultivariateNormal(loc=x[:, self.obs_idx, :], covariance_matrix=self.obs_cov)
-            y = p_y.sample()
-            return x, y
+        # Generate observations
+        if obs_rate is not None:
+            # Generate observation times ~ Poisson
+            dist = D.poisson.Poisson(torch.tensor(obs_rate))
+            tmp = dist.sample((num_samples, self.T)).cumsum(dim=-1)
+            obs_times = [row[row < self.T].unique() for row in tmp]
+            obs_idx = [(row / self.dt).long() for row in obs_times]
+            #print(samples, tmp, self.obs_times, self.obs_idx)
+        elif obs_times is not None:
+            obs_idx = [(row / self.dt).long() for row in obs_times]
+        elif obs_idx is not None:
+            obs_idx = obs_idx
+        else:
+            obs_idx = None
+
+        if obs_idx is not None:
+            if obs_scale is None:
+                assert self.obs_scale is not None
+            else:
+                self.obs_scale = obs_scale
+                self.fix_obs_scale = fix_obs_scale
+
+            # Sample y
+            y = []
+            for i, y_idx in enumerate(obs_idx):
+                loc = x[i, y_idx, :]
+                scale = self.obs_scale if self.fix_obs_scale else loc * self.obs_scale
+                p_y = D.normal.Normal(loc=loc, scale=scale)
+                y.append(p_y.sample()) # (num_obs, obs_dim)
+            return x, y, obs_idx
         else:
             return x  # (num_samples, T, state_dim)

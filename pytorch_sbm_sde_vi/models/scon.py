@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 from torch import distributions as D
 from models import Model
-from advi_natgrad import SoftplusInvTransform
+from advi_natgrad import IdentityTransform
 from TruncatedNormal import *
 
 def arrhenius_temp_dep(parameter, temp, Ea, TEMP_REF) -> torch.Tensor:
@@ -18,13 +18,15 @@ def arrhenius_temp_dep(parameter, temp, Ea, TEMP_REF) -> torch.Tensor:
     return decayed_parameter
 
 class SCON(Model):
-    def __init__(self, T, dt, obs_error_scale, x0_error_scale, temp_ref, temp_rise, diffusion_type):
-        super().__init__(T, dt, state_dim=3, obs_dim=4, transform=SoftplusInvTransform())
+    def __init__(self, T, dt, obs_error_scale, x0_error_scale, temp_ref, temp_rise, diffusion_type, obs_CO2=True):
         self.obs_error_scale = obs_error_scale
         self.x0_error_scale = x0_error_scale
         self.temp_ref = temp_ref
         self.temp_rise = temp_rise
         self.diffusion_type = diffusion_type
+        self.obs_CO2 = obs_CO2
+        obs_dim = 4 if self.obs_CO2 else 3
+        super().__init__(T, dt, state_dim=3, obs_dim=obs_dim, transform=IdentityTransform()) #SoftplusInvTransform(1.0)
 
         self.times = torch.linspace(0, T, self.N)
         self.i_S = self.calc_i_S()
@@ -95,7 +97,7 @@ class SCON(Model):
     def load_theta(self, theta_file):
         return {k: torch.tensor(v) for k, v in torch.load(theta_file).items()}
 
-    def sample(self, num_samples, theta, obs_times=None, obs_error_scale=None, p_x0=None):
+    def sample(self, num_samples, theta, obs_idx=None, obs_every_rate=None, obs_error_scale=None, p_x0=None):
         if p_x0 is None:
             assert self.p_x0 is not None
         else:
@@ -112,16 +114,30 @@ class SCON(Model):
             x_prev = TruncatedNormal(loc=loc, scale=scale, a=0, b=float('inf')).sample()
             x[:, t, :] = x_prev
 
-        if obs_times is not None:
-            self.obs_times = obs_times
-            self.obs_idx = (obs_times / self.dt).long()
-            CO2 = self.calc_CO2(x, theta)
-            obs_loc = torch.cat([x[:, self.obs_idx, :], CO2.unsqueeze(-1)], -1) # (num_samples, num_obs, obs_dim)
-            self.obs_scale = obs_error_scale * obs_loc.mean((0, 1)) # (obs_dim, )
-            
-            p_y = D.normal.Normal(loc=obs_loc, scale=self.obs_scale)
-            y = p_y.sample()
-            return x, y
+        if obs_idx is not None:
+            self.obs_idx = obs_idx
+        elif obs_every_rate is not None:
+            # Generate observation times ~ Poisson
+            dist = D.poisson.Poisson(torch.tensor(obs_every_rate))
+            tmp = dist.sample((num_samples, self.T)).cumsum(dim=-1)
+            self.obs_times = [row[row < self.T].long() for row in tmp]
+            self.obs_idx = [(row / self.dt).long() for row in self.obs_times]
+        else:
+            self.obs_idx = None
+
+        if self.obs_idx is not None:
+            if self.obs_CO2:
+                CO2 = self.calc_CO2(x, None, theta).unsqueeze(-1) # (num_samples, T, 1)
+                x = torch.cat((x, CO2), dim=-1) # (num_samples, T, obs_dim)
+            self.obs_scale = obs_error_scale * x.mean((0, 1)) # (obs_dim, )
+
+            # Sample y
+            y = []
+            for i, y_idx in enumerate(self.obs_idx):
+                p_y = D.normal.Normal(loc=x[i, y_idx, :], scale=self.obs_scale)
+                y.append(p_y.sample()) # (num_obs, obs_dim)
+
+            return x, y, self.obs_idx
         else:
             return x # (batch_size, T, state_dim)
 
@@ -131,9 +147,10 @@ class SCON(Model):
         k_M = arrhenius_temp_dep(theta['k_M_ref'], temps, theta['Ea_M'], self.temp_ref) #Apply vectorized temperature-dependent transformation to k_M_ref.
         return k_S, k_D, k_M
 
-    def calc_CO2(self, x, theta):
-        SOC, DOC, MBC = [tmp.squeeze(-1) for tmp in torch.chunk(x[:, self.obs_idx, :], self.state_dim, -1)]
-        k_S, k_D, k_M = self.calc_k(theta, self.temps[self.obs_idx])
+    def calc_CO2(self, x, y_idx, theta): # a set of x samples associated with a single obs sequence y
+        if y_idx is None: y_idx = torch.arange(self.N)
+        SOC, DOC, MBC = [tmp.squeeze(-1) for tmp in torch.chunk(x[:, y_idx, :], self.state_dim, -1)]
+        k_S, k_D, k_M = self.calc_k(theta, self.temps[y_idx])
         CO2 = (k_S * SOC * (1 - theta['a_SD'])) + (k_D * DOC * (1 - theta['a_DS'])) + (k_M * MBC * (1 - theta['a_M']))
         return CO2 # (num_samples, num_obs)
 
@@ -158,6 +175,7 @@ class SCON(Model):
             diffusion_DOC = theta['c_DOC']
             diffusion_MBC = theta['c_MBC']
         elif self.diffusion_type == 'SS':
+            print('SS diffusion')
             SOC, DOC, MBC = torch.chunk(x, self.state_dim, -1)
             diffusion_SOC = SOC * theta['s_SOC']
             diffusion_DOC = DOC * theta['s_DOC']
@@ -172,7 +190,7 @@ class SCON(Model):
         else:
             return diffusion_sqrt # (batch_size, 1 or N-1, state_dim)
 
-    def sde_log_prob(self, x, theta):
+    def sde_log_prob(self, x, theta): # log p(x|theta)
         # x.shape == (batch_size, T, state_dim), theta.shape == (batch_size, num_params)
         k_S, k_D, k_M = self.calc_k(theta, self.temps[1:])
 
@@ -183,13 +201,16 @@ class SCON(Model):
         p_x = D.normal.Normal(loc=loc, scale=scale)
 
         # Compute log p(x|theta) = log p(x_1:T|x0, theta) + log p(x0|theta)
-        ll = p_x.log_prob(x[:, 1:, :]).sum((-2, -1))   # log p(x_1:T|x0, theta)
+        ll = p_x.log_prob(x[:, 1:, :]).sum((-2, -1))     # log p(x_1:T|x0, theta)
         ll += self.p_x0.log_prob(x[:, 0, :]).sum(-1)     # log p(x0|theta)
 
         return ll
 
-    def obs_log_prob(self, x, theta):
-        CO2 = self.calc_CO2(x, theta) # (num_samples, num_obs)
-        loc = torch.cat([x[:, self.obs_idx, :], CO2.unsqueeze(-1)], -1)
-        #p_y = D.multivariate_normal.MultivariateNormal(loc=loc, covariance_matrix=self.obs_cov)
-        return self.p_y.log_prob(loc).sum((-2, -1)) # y.shape == (num_obs, obs_dim)
+    def obs_log_prob(self, x, y, y_idx, theta): # log p(y|x, theta)
+        if self.obs_CO2:
+            CO2 = self.calc_CO2(x, y_idx, theta) # (num_samples, num_obs)
+            loc = torch.cat((x[:, y_idx, :], CO2.unsqueeze(-1)), -1) # (num_samples, num_obs, obs_dim)
+        else:
+            loc = x[:, y_idx, :]
+        p_y = D.normal.Normal(loc=loc, scale=self.obs_scale)
+        return p_y.log_prob(y).sum((-2, -1)) # y.shape == (num_obs, obs_dim), return (num_samples, )
