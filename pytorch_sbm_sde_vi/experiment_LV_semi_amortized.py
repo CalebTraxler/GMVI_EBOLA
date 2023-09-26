@@ -323,8 +323,8 @@ def main():
 
     # Training parameters
     seed = 100
-    amort_iters = 2 #100 #500 # niter = epochs * (m - 1) / minibatch_size
-    infer_iters = 2 #10
+    amort_iters = 100 #500 # niter = epochs * (m - 1) / minibatch_size
+    infer_iters = 10
     batch_size = 100
     num_samples = 10
 
