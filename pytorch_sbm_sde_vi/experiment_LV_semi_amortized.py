@@ -1,8 +1,8 @@
 import sys, os, copy, time
-import numpy as np
 import torch
 from torch import optim
 from torch import distributions as D
+import numpy as np
 from tqdm import tqdm
 from advi_semi_amortized import GaussMarkovCholesky
 from models import LotkaVolterra
@@ -130,15 +130,16 @@ def sample_obs_idx(model, num_samples, obs_rate, num_obs):
     return (obs_times // model.dt).long()
 
 def train(device, model, theta, amort_lr, infer_lr, amort_iters, infer_iters, batch_size, num_samples, p_x0, obs_scale,
-          net_arch=None, net_init=None, pretrain_net=None, obs_rate=5.0, num_obs=10, seed=0, print_every=10, nat_grad=False, progress_dir=None):
+          net_arch=None, net_init=None, pretrain_net=None, obs_rate=5.0, num_obs=10, seed=0, print_every=10,
+          y_dict_test=None, nat_grad=False, progress_dir=None):
     T, state_dim, obs_dim, dt = model.N, model.state_dim, model.obs_dim, model.dt
     torch.manual_seed(seed)
     print('seed', seed)
     
     # Initialize posterior q(x)
     init_loc, init_chol_precision_diag, init_chol_precision_off = init_prior(model, T, dt, theta)
-    q_x = GaussMarkovCholesky(init_loc.to(device), init_chol_precision_diag.to(device), init_chol_precision_off.to(device),
-                              ScaledSoftplusInvTransform(loc=1.0), net_arch=net_arch, net_init=net_init, pretrain_net=copy.deepcopy(pretrain_net)).to(device)
+    q_x = GaussMarkovCholesky(init_loc.clone(), init_chol_precision_diag.clone(), init_chol_precision_off.clone(),
+                              ScaledSoftplusInvTransform(loc=1.0), net_arch=net_arch, net_init=net_init, pretrain_net=copy.deepcopy(pretrain_net))
     
     # Save initial state of q(x)
     q_x_init = copy.deepcopy(q_x)
@@ -151,50 +152,59 @@ def train(device, model, theta, amort_lr, infer_lr, amort_iters, infer_iters, ba
     t0 = time.time()
     
     # Initialize amortized optimizer
-    amort_optim = optim.Adam(q_x.parameters(), lr = amort_lr)
+    amort_optim = optim.Adagrad(q_x.parameters(), lr = amort_lr)
+    
+    # Load test sequences
+    if y_dict_test is not None:
+        y_test, y_test_idx = y_dict_test['y'], y_dict_test['y_idx']
         
-    # Create progress dir, if not already exists
     if progress_dir is not None and not os.path.exists(progress_dir):
         os.makedirs(progress_dir)
     
     # Amortized inference loop
     for it in range(amort_iters + 1): #tqdm(range(amort_iters + 1)):
         # Check test loss
-        #if y_dict_test is not None:
-        #    with torch.no_grad():
-        #        loss_test, loss_parts, x, _, mean_params, _, _ = calc_elbo(num_samples, q_x, model, y_test, y_test_idx, theta, dt, T, p_x0)
-        #        losses_test.append(loss_test)
-        #        mean_hist.append(mean_params)
-        #test_loss = infer(infer_lr, infer_iters, num_samples, q_x, model, y_test, y_test_idx, theta, dt, T, p_x0, nat_grad=nat_grad, seed=None)
+        if it % print_every == 0 and y_dict_test is not None:
+            test_loss, test_loss_parts, test_loss_hist = infer(infer_lr, infer_iters, num_samples, q_x, model, y_test, y_test_idx, theta, dt, T, p_x0, nat_grad=nat_grad, seed=None)
+            losses_test.append(test_loss.item())
         
         # Generate training batch
-        print(it)
+        #if it == 0:
         obs_idx = sample_obs_idx(model, batch_size, obs_rate, num_obs)
         x, y, y_idx = model.sample(batch_size, theta, obs_idx=obs_idx)
         y = torch.stack(y)
         
         # Run inference optimization and compute loss
         amort_optim.zero_grad()
-        loss, loss_parts = infer(infer_lr, infer_iters, num_samples, q_x, model, y, y_idx, theta, dt, T, p_x0, nat_grad=nat_grad, seed=None)
+        loss, loss_parts, loss_hist = infer(infer_lr, infer_iters, num_samples, q_x, model, y, y_idx, theta, dt, T, p_x0, nat_grad=nat_grad, seed=None)
         if loss is None:
             return q_x, q_x_init, losses, losses_test, times, mean_hist
         losses.append(loss.item())
 
         if it % print_every == 0:
-            #print('Iteration {} test loss: {}'.format(it, losses_test[-1]))
             print('Iteration', it)
+            if y_dict_test is not None:
+                print('Test loss: {}'.format(losses_test[-1]))
+                print('Test inference loss hist:', test_loss_hist)
             print('Train loss:', loss.item())
             print('Train loss parts:', [tmp.mean() for tmp in loss_parts])
             print()
             if progress_dir is not None:
                 progress_file = '{}/iter{}.pt'.format(progress_dir, it)
-                torch.save(q_x, progress_file)
+                a, b = it - print_every + 1, it + 1
+                progress_dict = {'q_x': q_x,
+                                 'losses': losses[a:b],
+                                 'losses_test': losses_test[a:b],
+                                 'times': times[a:b],
+                                 'means': mean_hist[a:b]}
+                torch.save(progress_dict, progress_file)
         
         if it < amort_iters:
             # Take gradient step
-            #torch.nn.utils.clip_grad_norm_(q_x.parameters(), 5.0)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(q_x.parameters(), 5.0)
             amort_optim.step()
-            times.append(time.time() - t0)            
+            times.append(time.time() - t0)
 
     print('\nAll finished! Now, we need to check outputs to see if things worked...')
     
@@ -208,6 +218,7 @@ def train(device, model, theta, amort_lr, infer_lr, amort_iters, infer_iters, ba
 
 def infer(infer_lr, infer_iters, num_samples, q_x, model, y, y_idx, theta, dt, T, p_x0, nat_grad=False, seed=None):
     q_x.encode(y, y_idx)
+    losses = []
     
     #Initialize inference optimizers
     #var_params = [q_x.info, q_x.chol_diag, q_x.chol_off]
@@ -217,9 +228,9 @@ def infer(infer_lr, infer_iters, num_samples, q_x, model, y, y_idx, theta, dt, T
     for jt in range(infer_iters + 1):
         #infer_optim.zero_grad()
         loss, loss_parts, x, nat_params, mean_params, _, _ = calc_elbo(num_samples, q_x, model, y, y_idx, theta, dt, T, p_x0, seed=None)
+        losses.append(loss.item())
         if x is None:
             return None, None
-        g = q_x.backward(loss, nat_params, mean_params, nat_grad=nat_grad)
         #loss.backward(retain_graph=True)
         #print(q_x.info.grad, q_x.chol_diag.grad, q_x.chol_off.grad)
         
@@ -233,9 +244,10 @@ def infer(infer_lr, infer_iters, num_samples, q_x, model, y, y_idx, theta, dt, T
             #    q_x.update_nat_grad(nat_params, mean_params)
                 
             #infer_optim.step()
+            g = q_x.backward(loss, nat_params, mean_params, nat_grad=nat_grad)
             q_x.step(infer_lr, g)
             
-    return loss, loss_parts
+    return loss, loss_parts, losses
 
 def calc_elbo(num_samples, q_x, model, y, y_idx, theta, dt, T, p_x0, seed=None, c=1.0):
     if seed is not None:
@@ -304,7 +316,7 @@ def custom_init_(tensor, vals):
 
 def main():
     T = 30
-    dt = 0.1
+    dt = 0.2
     c = 1.0
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = LotkaVolterra(T, dt, c) #to(device)
@@ -314,8 +326,9 @@ def main():
     obs_scale = 10.0
     obs_rate = 3.0
     num_obs = 8
-    x0 = torch.tensor([91.0, 99.0]).to(device) # torch.tensor([71.0, 79.0])
-    p_x0 = D.multivariate_normal.MultivariateNormal(loc=x0, covariance_matrix=torch.eye(model.state_dim).to(device))
+    loc_x0 = torch.tensor([91.0, 99.0]).to(device) # torch.tensor([71.0, 79.0])
+    cov_x0 = torch.eye(model.state_dim).to(device)
+    p_x0 = D.multivariate_normal.MultivariateNormal(loc=loc_x0, covariance_matrix=cov_x0)
     
     model.p_x0 = p_x0
     model.obs_scale = obs_scale
@@ -323,25 +336,38 @@ def main():
 
     # Training parameters
     seed = 100
-    amort_iters = 100 #500 # niter = epochs * (m - 1) / minibatch_size
-    infer_iters = 10
+    amort_iters = 1000
     batch_size = 100
-    num_samples = 10
+    infer_iters = 20
+    num_samples = 20
 
-    # Input/output files
-    save_dir = 'data/sim/LV_SP'
-    pretrain_file = '{}/pretrain3_16.pt'.format(save_dir)
-    progress_dir = '{}/semi_amortized_progress'.format(save_dir)
-    out_file = '{}/semi_amortized3_16_test.pt'.format(save_dir)
+    # Input files
+    base_dir = 'data/sim/LV_SP_dt0-2'
+    pretrain_file = 'data/sim/LV_SP/pretrain3_16.pt'
+    test_file = '{}/y_dict_test.pt'.format(base_dir)
 
-    # Train
+    # Load pretrained network and test data
     pretrain_net = torch.load(pretrain_file).to(device)
+    x_test, y_dict_test = torch.load(test_file)
+
+    # Output files
+    out_dir = '{}/semi_amortized_infer_iters20'.format(base_dir)
+    out_file = '{}/out.pt'.format(out_dir)
+    
+    # Train
     q_x_pretrain3_16, q_x_init_pretrain3_16, losses_pretrain3_16, losses_test_pretrain3_16, times_pretrain3_16, mean_hist3_16 = \
-        train(device, model, theta, 1e-4, 1e-2, amort_iters, infer_iters, batch_size, num_samples, p_x0, obs_scale,
-              pretrain_net=pretrain_net, obs_rate=obs_rate, num_obs=num_obs, seed=seed, print_every=1, nat_grad=True, progress_dir=progress_dir)
+        train(device, model, theta, 1e-4, 1e-3, amort_iters, infer_iters, batch_size, num_samples, p_x0, obs_scale,
+              pretrain_net=pretrain_net, obs_rate=obs_rate, num_obs=num_obs, seed=seed, print_every=10,
+              nat_grad=True, progress_dir=out_dir, y_dict_test=y_dict_test)
 
     # Save output
-    torch.save((q_x_pretrain3_16, q_x_init_pretrain3_16), out_file)
+    out = {'q_x': q_x_pretrain3_16,
+           'q_x_init': q_x_init_pretrain3_16,
+           'losses': losses_pretrain3_16,
+           'losses_test': losses_test_pretrain3_16,
+           'times': times_pretrain3_16,
+           'means': mean_hist3_16}
+    torch.save(out, out_file)
     print('Output saved to', out_file)
 
 if __name__ == "__main__":
