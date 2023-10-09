@@ -194,7 +194,7 @@ def train(device, model, theta, amort_lr, infer_lr, amort_iters, infer_iters, ba
                 a, b = it - print_every + 1, it + 1
                 progress_dict = {'q_x': q_x,
                                  'losses': losses[a:b],
-                                 'losses_test': losses_test[a:b],
+                                 'losses_test': losses_test[-1],
                                  'times': times[a:b],
                                  'means': mean_hist[a:b]}
                 torch.save(progress_dict, progress_file)
@@ -267,11 +267,11 @@ def calc_elbo(num_samples, q_x, model, y, y_idx, theta, dt, T, p_x0, seed=None, 
     assert log_abs_det_jac_x.shape == (num_samples, batch_size) and entropy_x.shape == (batch_size, )
     
     # Compute conditional log p(x|theta)
-    log_p_x, log_p_x_t = model.sde_log_prob(x, theta)
+    log_p_x = model.sde_log_prob(x, theta)
     assert log_p_x.shape == (num_samples, batch_size)
     
     # Compute log p(y|x)
-    log_p_y, log_p_y_t = model.obs_log_prob(x, y, y_idx, theta)
+    log_p_y = model.obs_log_prob(x, y, y_idx, theta)
     assert log_p_y.shape == (num_samples, batch_size)
 
     # Compute negative ELBO loss
@@ -284,42 +284,12 @@ def calc_elbo(num_samples, q_x, model, y, y_idx, theta, dt, T, p_x0, seed=None, 
     
     return loss, loss_parts, x, nat_params, mean_params, log_p_x_t, log_p_y_t
 
-# Maps unconstrained Cholesky of Lambda -> Lambda (NOT -0.5 Lambda)
-def unc_to_nat(unconstrained_chol_diag):
-    # Transform diagonal blocks to their constrained values (i.e. lower Cholesky)
-    chol_diag = LowerCholeskyTransform(SoftplusTransform())(unconstrained_chol_diag)
-
-    # Calculate Lambda
-    lambda_diag = torch.matmul(chol_diag, chol_diag.mT)
-
-    return lambda_diag
-
-# Maps Lambda (NOT -0.5 Lambda) -> unconstrained Cholesky of Lambda
-def nat_to_unc(lambda_diag):
-    # Calculate (constrained) chol_diag and chol_off
-    chol_diag = torch.linalg.cholesky(lambda_diag)
-    
-    # Transform to unconstrained diagonal entries
-    unconstrained_chol_diag = LowerCholeskyTransform(SoftplusTransform()).inv(chol_diag)
-
-    return unconstrained_chol_diag
-
-def custom_init_(tensor, vals):
-    print('shapes', tensor.shape, vals.shape)
-    if tensor.shape != vals.shape:
-        tmp = torch.zeros_like(tensor)
-        a, b = vals.shape
-        tmp[:a, :b] = vals.clone()
-        tensor.data = tmp
-    else:
-        tensor.data = vals.clone()
-
 def main():
     T = 30
     dt = 0.2
     c = 1.0
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model = LotkaVolterra(T, dt, c) #to(device)
+    model = LotkaVolterra(T, dt, c).to(device)
 
     # Model parameters
     theta = torch.tensor([0.4, 0.0025, 0.3]).to(device)
@@ -338,20 +308,20 @@ def main():
     seed = 100
     amort_iters = 1000
     batch_size = 100
-    infer_iters = 20
+    infer_iters = 10
     num_samples = 20
 
     # Input files
-    base_dir = 'data/sim/LV_SP_dt0-2'
+    in_dir = 'data/sim/LV_SP_dt0-2'
     pretrain_file = 'data/sim/LV_SP/pretrain3_16.pt'
-    test_file = '{}/y_dict_test.pt'.format(base_dir)
+    test_file = '{}/y_dict_test.pt'.format(in_dir)
 
     # Load pretrained network and test data
     pretrain_net = torch.load(pretrain_file).to(device)
     x_test, y_dict_test = torch.load(test_file)
 
     # Output files
-    out_dir = '{}/semi_amortized_infer_iters20'.format(base_dir)
+    out_dir = 'results/sim/LV_SP_dt0-2/semi_amortized_infer_iters10'
     out_file = '{}/out.pt'.format(out_dir)
     
     # Train

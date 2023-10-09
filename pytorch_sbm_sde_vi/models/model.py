@@ -1,8 +1,10 @@
 import torch
+from torch import nn
 from torch import distributions as D
 
-class Model():
+class Model(nn.Module):
     def __init__(self, T, dt, state_dim, obs_dim, transform):
+        super().__init__()
         self.T = T
         self.dt = dt
         self.N = int(T / dt) + 1
@@ -11,8 +13,10 @@ class Model():
         self.transform = transform
 
         self.p_x0 = None
-        self.init_mean = None
-        self.init_stddev = None
+        self.p_theta = None
+        self.fix_obs_scale = None
+        #self.init_mean = None
+        #self.init_stddev = None
 
     # Should load_data and load_theta be one function?
     def load_data(self, files): # self, obs_file, x0_file, init_file, theta_file
@@ -38,7 +42,7 @@ class Model():
         return init_x_params, init_theta_params
 
     def theta_log_prob(self, theta): # theta.shape == (num_samples, num_params)
-        return self.p_theta.log_prob(theta).sum(-1)
+        return self.p_theta.log_prob(theta)
 
     def sde_log_prob(self, x, theta):
         # x.shape == (batch_size, T, state_dim), theta.shape == (num_params, )
@@ -51,27 +55,13 @@ class Model():
 
         # Compute log p(x|theta) = log p(x_1:T|x0, theta) + log p(x0|theta)
         ll = x_dist.log_prob(x[..., 1:, :])     # log p(x_1:T|x0, theta), (num_samples, T - 1)
-        #ll1 = self.log_prob1(x[:, 1:, :], x_base)
-        #assert torch.allclose(ll.sum(-1), ll1.sum(-1))
-        
         x0_dist = D.transformed_distribution.TransformedDistribution(self.p_x0, self.transform)
         ll0 = x0_dist.log_prob(x[..., 0, :])     # log p(x0|theta), (num_samples, )
-        #ll01 = self.log_prob1(x[:, 0, :], self.p_x0)
-        #assert torch.allclose(ll0, ll01)
-        #print(torch.isnan(ll0).any())
+        #ll_t = torch.cat((ll0.unsqueeze(-1), ll), dim=-1) # (num_samples, T)
 
-        ll_t = torch.cat((ll0.unsqueeze(-1), ll), dim=-1) # (num_samples, T)
-
-        return ll.sum(-1) + ll0, ll_t
-
-    #def log_prob1(self, x, base_dist):
-    #    transform = SoftplusInvTransform()
-    #    y = transform(x)
-    #    return base_dist.log_prob(y) + transform.log_abs_det_jacobian(x).sum(-1)
+        return ll.sum(-1) + ll0 #, ll_t
 
     def obs_log_prob(self, x, theta):
-        #p_y = D.multivariate_normal.MultivariateNormal(loc=x[:, self.obs_idx, :], covariance_matrix=self.obs_cov)
-        #return p_y.log_prob(y)
         return self.p_y.log_prob(x[:, self.obs_idx, :]).sum(-1)
 
     def init_post(self, num_samples, theta):
@@ -114,31 +104,32 @@ class Model():
         #
         #return mean_init, var_init # / 10.0 (T, state_dim)
 
-    def sample(self, num_samples, theta, obs_rate=None, obs_times=None, obs_idx=None, obs_scale=None, fix_obs_scale=True,
-               p_x0=None, verbose=False):
+    def sample(self, num_samples, theta, p_x0=None,
+               obs_rate=None, obs_times=None, obs_idx=None, fix_obs_scale=None):
         if p_x0 is None:
             assert self.p_x0 is not None
         else:
             self.p_x0 = p_x0
 
+        if fix_obs_scale is None:
+            assert self.fix_obs_scale is not None
+        else:
+            self.fix_obs_scale = fix_obs_scale
+
+        if theta is None:
+            theta = self.p_theta.sample()
+
         # Generate latent states
         x = torch.zeros((num_samples, self.N, self.state_dim))
-        #x_prev = self.p_x0.sample((num_samples, ))
         x_dist = D.transformed_distribution.TransformedDistribution(self.p_x0, self.transform)
         x_prev = x_dist.sample((num_samples, ))
-        #while torch.any(x_prev <= 0):
-        #    x_prev = self.p_x0.sample((num_samples, ))
         x[:, 0, :] = x_prev
         for t in range(1, self.N):
             loc = x_prev + self.alpha(x_prev, theta) * self.dt
             cov = self.beta(x_prev, theta) * self.dt
-            #x_prev = D.multivariate_normal.MultivariateNormal(loc=loc, covariance_matrix=cov).sample()
             x_base = D.multivariate_normal.MultivariateNormal(loc=loc, covariance_matrix=cov)
             x_dist = D.transformed_distribution.TransformedDistribution(x_base, self.transform)
             x_prev = x_dist.sample()
-            #while torch.any(x_prev <= 0):
-            #    if verbose: print(t)
-            #    x_prev = D.multivariate_normal.MultivariateNormal(loc=loc, covariance_matrix=cov).sample()
             x[:, t, :] = x_prev
 
         # Generate observations
@@ -157,17 +148,13 @@ class Model():
             obs_idx = None
 
         if obs_idx is not None:
-            if obs_scale is None:
-                assert self.obs_scale is not None
-            else:
-                self.obs_scale = obs_scale
-                self.fix_obs_scale = fix_obs_scale
+            theta_obs = theta[..., -1]
 
             # Sample y
             y = []
             for i, y_idx in enumerate(obs_idx):
                 loc = x[i, y_idx, :]
-                scale = self.obs_scale if self.fix_obs_scale else loc * self.obs_scale
+                scale = theta_obs if self.fix_obs_scale else loc * theta_obs
                 p_y = D.normal.Normal(loc=loc, scale=scale)
                 y.append(p_y.sample()) # (num_obs, obs_dim)
             return x, y, obs_idx
