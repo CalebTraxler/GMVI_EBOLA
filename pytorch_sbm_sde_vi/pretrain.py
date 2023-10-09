@@ -5,12 +5,13 @@ from transform import *
 from modules import *
 
 class Network(nn.Module):
-    def __init__(self, model, net_arch, net_init, prior_samples, fix_obs_scale=True):
+    def __init__(self, model, net_arch, net_init, prior_samples, fix_obs_scale=True, transform=None):
         super().__init__()
         print(net_arch)
         self.state_dim = model.state_dim
         self.obs_scale = model.obs_scale
         self.fix_obs_scale = fix_obs_scale
+        self.transform = transform
         self.init_prior_dist(prior_samples)
         
         # Shared network
@@ -31,8 +32,13 @@ class Network(nn.Module):
         h = self.network(data)
         loc = self.loc(h) # (num_obs, state_dim)
         precision = self.precision(h) # (num_obs, state_dim, state_dim)
+        q_base = D.multivariate_normal.MultivariateNormal(loc, precision_matrix=precision)
+        if self.transform is not None:
+            q = D.transformed_distribution.TransformedDistribution(q_base, self.transform)
+        else:
+            q = q_base
 
-        return D.multivariate_normal.MultivariateNormal(loc, precision_matrix=precision)
+        return q
         
     def prior_dist(self):
         return D.multivariate_normal.MultivariateNormal(self.prior_loc, covariance_matrix=self.prior_cov)
@@ -44,11 +50,30 @@ class Network(nn.Module):
         return p_y.log_prob(y).sum(-1) # (num_samples, num_obs)
         
     def loss(self, x, q_x, y):
-        return D.kl.kl_divergence(q_x, self.prior_dist()).mean() - self.obs_log_prob(x, y).mean()
+        # E[log p(y, x) - log q(x)]
+        if self.transform is None:
+            kl = D.kl.kl_divergence(q_x, self.prior_dist()).mean()
+        else:
+            log_p_x = self.prior_dist().log_prob(x)
+            log_abs_det_jac = self.sum_log_abs_det_jac(x)
+            entropy = q_x.base_dist.entropy()
+            kl = -log_p_x.mean()  - log_abs_det_jac.mean() - entropy.mean()
+
+        return kl - self.obs_log_prob(x, y).mean()
+
+    def sum_log_abs_det_jac(self, x):
+        val = x
+        tot = 0
+        for t in reversed(self.transform):
+            val0 = t.inv(val)
+            tot += t.log_abs_det_jacobian(val0, val)
+            val = val0
+
+        return tot
 
 class BivariateGaussianNetwork(Network):
-    def __init__(self, model, net_arch, net_init, prior_samples, fix_obs_scale=True):
-        super().__init__(model, net_arch, net_init, prior_samples, fix_obs_scale=fix_obs_scale)
+    def __init__(self, model, net_arch, net_init, prior_samples, fix_obs_scale=True, transform=None):
+        super().__init__(model, net_arch, net_init, prior_samples, fix_obs_scale=fix_obs_scale, transform=transform)
         self.arg_transforms = {'inv_corr': TanhTransform(),
                                'inv_scale': SoftplusTransform()}
         
@@ -103,13 +128,16 @@ class BivariateGaussianNetwork(Network):
         return lambda_mat
 
 class MultivariateGaussianNetwork(Network):
-    def __init__(self, model, net_arch, net_init, prior_samples, fix_obs_scale=True):
-        super().__init__(model, net_arch, net_init, prior_samples, fix_obs_scale=fix_obs_scale)
+    def __init__(self, model, net_arch, net_init, prior_samples, fix_obs_scale=True, transform=None):
+        super().__init__(model, net_arch, net_init, prior_samples, fix_obs_scale=fix_obs_scale, transform=transform)
         self.arg_transforms = {'chol_diag': LowerCholeskyTransform(SoftplusTransform())}
         
         # Initialize precision (inv(covariance)) parameters
-        self.chol_lambda_net = Dense(net_arch['n_units'], (self.state_dim * self.state_dim), **net_init['chol_diag_obs'])
         self.precision_net = True
+        if 'net_init' in net_init['chol_diag_obs']:
+            self.chol_lambda_net = net_init['chol_diag_obs']['net_init']
+        else:
+            self.chol_lambda_net = Dense(net_arch['n_units'], (self.state_dim * self.state_dim), **net_init['chol_diag_obs'])
 
         if 'val_init' in net_init['chol_diag_obs']:
             self.chol_lambda = nn.Parameter(net_init['chol_diag_obs']['val_init']) # (state_dim, state_dim)
@@ -148,8 +176,8 @@ class MultivariateGaussianNetwork(Network):
         return lambda_mat
 
 class DiagonalGaussianNetwork(Network):
-    def __init__(self, model, net_arch, net_init, prior_samples, fix_obs_scale=True):
-        super().__init__(model, net_arch, net_init, prior_samples, fix_obs_scale=fix_obs_scale)
+    def __init__(self, model, net_arch, net_init, prior_samples, fix_obs_scale=True, transform=None):
+        super().__init__(model, net_arch, net_init, prior_samples, fix_obs_scale=fix_obs_scale, transform=transform)
         self.arg_transforms = {'chol_diag': SoftplusTransform()}
         
         # Initialize precision (inv(covariance)) parameters

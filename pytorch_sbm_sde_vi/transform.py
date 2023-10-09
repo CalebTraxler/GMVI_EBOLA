@@ -56,7 +56,7 @@ class SoftplusInvTransform(Transform):
 
     def inv(self, y): # softplus: y is unconstrained -> x is constrained
         # reverts to identity if input > 20
-        x = F.softplus(y, threshold=self.threshold) + self.loc
+        x = F.softplus(y, threshold=self.threshold) + self.loc + 1e-6
         return x #torch.clamp(x, min=1e-6, max=None) #torch.log1p(torch.exp(y)) #torch.log(1 + torch.exp(y))
 
 class ScaledSoftplusInvTransform(Transform):

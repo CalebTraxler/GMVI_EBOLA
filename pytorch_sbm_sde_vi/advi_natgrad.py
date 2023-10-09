@@ -218,8 +218,10 @@ class UnivariateGaussMarkovCholesky(ADVI):
         super().__init__(transform)
         self.dist = D.normal.Normal
         self.T = init_info.shape[0]
-        #self.arg_constraints = {'chol_diag': constraints.positive}
+
+        # Validate args
         self.arg_transforms = {'chol_diag': SoftplusTransform()}
+        assert torch.all(constraints.positive.check(init_chol_diag))
 
         # Initialize information (inv(covariance) * loc) parameters
         self.info = nn.Parameter(init_info) # (T, )
@@ -403,9 +405,9 @@ class GaussMarkovCholesky(ADVI):
         super().__init__(transform)
         self.dist = D.normal.Normal # or D.multivariate_normal.MultivariateNormal?
         self.T, self.state_dim = init_info.shape
-        #self.arg_constraints = {'chol_diag': constraints.lower_cholesky}
+        
+        # Validate args
         self.arg_transforms = {'chol_diag': LowerCholeskyTransform(SoftplusTransform())}
-        # TODO: Validate args
         assert torch.all(constraints.lower_cholesky.check(init_chol_diag))
 
         # Initialize information (inv(covariance) * loc) parameters
@@ -415,23 +417,11 @@ class GaussMarkovCholesky(ADVI):
         unconstrained_chol_diag = self.arg_transforms['chol_diag'].inv(init_chol_diag)
         self.chol_diag = nn.Parameter(unconstrained_chol_diag) # (T, state_dim, state_dim)
         self.chol_off = nn.Parameter(init_chol_off) # (T - 1, state_dim, state_dim)
-        #self.chol_diag = torch.tensor(unconstrained_chol_diag, requires_grad=True) # (T, )
-        #self.chol_off = torch.tensor(init_chol_off, requires_grad=True) # (T, )
-
-        ### DEBUG ###
-        #self.eta = None
-        #self.neg_half_lambda_diag = None
-        #self.neg_half_lambda_off = None
-        #self.mu_grad = None
-        #self.e_x_sq_grad = None
-        #self.e_x_pair_grad = None
 
     # Maps unconstrained Cholesky of Lambda -> -0.5 * Lambda
     def unc_to_nat(self, unconstrained_chol_diag, chol_off):
         # Transform diagonal blocks to their constrained values (i.e. lower Cholesky)
         chol_diag = self.arg_transforms['chol_diag'](unconstrained_chol_diag)
-        #print(torch.any(chol_diag.diagonal(dim1=-2, dim2=-1) < 1e-4))
-        #chol_diag += eps * torch.eye(self.state_dim)
 
         # Calculate Lambda
         tmp = torch.cat((torch.zeros((1, self.state_dim, self.state_dim)), torch.matmul(chol_off, chol_off.mT)), dim=0)
@@ -443,27 +433,6 @@ class GaussMarkovCholesky(ADVI):
         neg_half_lambda_off = -0.5 * lambda_off
 
         return neg_half_lambda_diag, neg_half_lambda_off
-
-    # Maps unconstrained Cholesky of Lambda -> -0.5 * Lambda
-    #def unc_to_nat(self, unconstrained_chol_diag, chol_off):
-    #    # Transform diagonal blocks to their constrained values (i.e. lower Cholesky)
-    #    #chol_diag = D.transform_to(self.arg_constraints['chol_diag'])(unconstrained_chol_diag)
-    #    # unconstrained_chol_diag is (T, # of tril entries)
-    #    row, col = torch.tril_indices(self.state_dim, self.state_dim)
-    #    chol_diag = torch.zeros(self.T, self.state_dim, self.state_dim)
-    #    chol_diag[:, row, col] = unconstrained_chol_diag
-    #    chol_diag = chol_diag.tril(-1) + self.softplus(chol_diag.diagonal(dim1=-2, dim2=-1)).diag_embed()
-#
-    #    # Calculate Lambda
-    #    tmp = torch.cat((torch.zeros((1, self.state_dim, self.state_dim)), torch.matmul(chol_off, chol_off.mT)), dim=0)
-    #    lambda_diag = torch.matmul(chol_diag, chol_diag.mT) + tmp # (T, state_dim, state_dim)
-    #    lambda_off = torch.matmul(chol_off, chol_diag[:-1].mT) # (T-1, state_dim, state_dim)
-#
-    #    # Calculate -0.5*Lambda (the natural parameter)
-    #    neg_half_lambda_diag = -0.5 * lambda_diag
-    #    neg_half_lambda_off = -0.5 * lambda_off
-#
-    #    return neg_half_lambda_diag, neg_half_lambda_off
 
     # Maps -0.5 Lambda -> unconstrained Cholesky of Lambda
     def nat_to_unc(self, neg_half_lambda_diag, neg_half_lambda_off):
@@ -485,37 +454,9 @@ class GaussMarkovCholesky(ADVI):
         assert torch.all(constraints.lower_cholesky.check(chol_diag))
         
         # Transform to unconstrained diagonal entries
-        #unconstrained_chol_diag = D.transform_to(self.arg_constraints['chol_diag']).inv(chol_diag)
         unconstrained_chol_diag = self.arg_transforms['chol_diag'].inv(chol_diag)
 
         return unconstrained_chol_diag, chol_off
-
-    # Maps -0.5 Lambda -> unconstrained Cholesky of Lambda
-    #def nat_to_unc(self, neg_half_lambda_diag, neg_half_lambda_off):
-    #    # Calculate Lambda from -0.5 Lambda (the natural parameter)
-    #    lambda_diag = -2 * neg_half_lambda_diag
-    #    lambda_off = -2 * neg_half_lambda_off
-    #    
-    #    # Calculate (constrained) chol_diag and chol_off
-    #    chol_diag = [torch.linalg.cholesky(lambda_diag[0])]
-    #    chol_off = []
-    #    for t in range(1, self.T):
-    #        chol_off_prev = torch.linalg.solve_triangular(chol_diag[t-1].T, lambda_off[t-1], left=False, upper=True) #lambda_off[t-1] @ torch.linalg.inv(chol_diag[-1].T)
-    #        chol_diag_sq = lambda_diag[t] - chol_off_prev @ chol_off_prev.T
-    #        chol_diag_t = torch.linalg.cholesky((chol_diag_sq + chol_diag_sq.T)/2.0)
-    #        chol_off.append(chol_off_prev)
-    #        chol_diag.append(chol_diag_t)
-    #    chol_diag = torch.stack(chol_diag) # (T, state_dim, state_dim)
-    #    chol_off = torch.stack(chol_off)   # (T - 1, state_dim, state_dim)
-    #    assert torch.all(constraints.lower_cholesky.check(chol_diag))
-    #    
-    #    # Transform to unconstrained diagonal entries
-    #    #unconstrained_chol_diag = D.transform_to(self.arg_constraints['chol_diag']).inv(chol_diag)
-    #    unconstrained_chol_diag = chol_diag.tril(-1) + self.softplus_inv(chol_diag.diagonal(dim1=-2, dim2=-1)).diag_embed()
-    #    row, col = torch.tril_indices(self.state_dim, self.state_dim)
-    #    unconstrained_chol_diag = unconstrained_chol_diag[:, row, col]
-#
-    #    return unconstrained_chol_diag, chol_off
 
     def nat_params(self):
         lambda_diag, lambda_off = self.unc_to_nat(self.chol_diag, self.chol_off)
@@ -662,13 +603,6 @@ class GaussMarkovCholesky(ADVI):
             self.chol_diag.grad = fwAD.unpack_dual(dual_chol_diag).tangent
             self.chol_off.grad = fwAD.unpack_dual(dual_chol_off).tangent
 
-        #self.eta = eta
-        #self.neg_half_lambda_diag = neg_half_lambda_diag
-        #self.neg_half_lambda_off = neg_half_lambda_off
-        #self.mu_grad = mu.grad
-        #self.e_x_sq_grad = e_x_sq.grad
-        #self.e_x_pair_grad = e_x_pair.grad
-
 class FullRank(ADVI):
     def __init__(self, init_info=0, init_chol_lambda=1, transform=None):
         # Initialize base dist
@@ -676,21 +610,20 @@ class FullRank(ADVI):
         self.dist = D.multivariate_normal.MultivariateNormal
 
         # Validate args
-        self.arg_constraints = {'chol_lambda': constraints.lower_cholesky}
+        self.arg_transforms = {'chol_lambda': LowerCholeskyTransform(SoftplusTransform())}
         assert torch.all(constraints.lower_cholesky.check(init_chol_lambda))
 
         # Initialize information (inv(covariance) * loc) parameters
-        self.info = nn.Parameter(init_info) # (T * state_dim)
+        self.info = nn.Parameter(init_info) # (D, )
 
         # Initialize precision (inv(covariance)) parameters
-        unconstrained_chol_lambda = D.transform_to(self.arg_constraints['chol_lambda']).inv(init_chol_lambda)
-        self.chol_lambda = nn.Parameter(unconstrained_chol_lambda) # (T * state_dim, T * state_dim)        
+        unconstrained_chol_lambda = self.arg_transforms['chol_lambda'].inv(init_chol_lambda)
+        self.chol_lambda = nn.Parameter(unconstrained_chol_lambda) # (D, D)
 
-    # Maps unconstrained Cholesky of Lambda -> -0.5 * Lambda
+    # Maps unconstrained Cholesky(Lambda) -> -0.5 * Lambda
     def unc_to_nat(self, unconstrained_chol_lambda):
         # Transform Cholesky(Lambda) to the constrained values (i.e. lower Cholesky)
-        chol_lambda = D.transform_to(self.arg_constraints['chol_lambda'])(unconstrained_chol_lambda)
-        #print(chol_diag)
+        chol_lambda = self.arg_transforms['chol_lambda'](unconstrained_chol_lambda)
 
         # Calculate Lambda
         lambda_dense = torch.matmul(chol_lambda, chol_lambda.mT)
@@ -703,25 +636,25 @@ class FullRank(ADVI):
     # Maps -0.5 Lambda -> unconstrained Cholesky of Lambda
     def nat_to_unc(self, neg_half_lambda):
         # Calculate Lambda from -0.5 Lambda (the natural parameter)
-        lambda_dense = -2 * (neg_half_lambda + neg_half_lambda.tril(-1).mT)
+        lambda_dense = -2 * (neg_half_lambda.tril() + neg_half_lambda.tril(-1).mT)
         
         # Calculate Cholesky(Lambda)
         chol_lambda = torch.linalg.cholesky(lambda_dense)
         assert torch.all(constraints.lower_cholesky.check(chol_lambda))
         
         # Transform to unconstrained diagonal entries
-        unconstrained_chol_lambda = D.transform_to(self.arg_constraints['chol_lambda']).inv(chol_lambda)
+        unconstrained_chol_lambda = self.arg_transforms['chol_lambda'].inv(chol_lambda)
 
         return unconstrained_chol_lambda
 
     def nat_params(self):
         lambda_dense = self.unc_to_nat(self.chol_lambda)
-        return self.info, lambda_dense # (T * state_dim), (T * state_dim, T * state_dim), (T - 1, state_dim, state_dim)
+        return self.info, lambda_dense # (D, ), (D, D)
     
     def expectations(self, nat_params):
         # Return E(X) = mu and E(X^2) = sigma + mu @ mu.T
-        eta, neg_half_lambda = nat_params # eta.shape == (T * state_dim)
-        lambda_dense = -2 * (neg_half_lambda + neg_half_lambda.tril(-1).mT) # (T * state_dim, T * state_dim)
+        eta, neg_half_lambda = nat_params # eta.shape == (D, )
+        lambda_dense = -2 * (neg_half_lambda.tril() + neg_half_lambda.tril(-1).mT) # (D, D)
 
         # Compute expected statistics
         mu = torch.linalg.solve(lambda_dense, eta)
@@ -737,7 +670,7 @@ class FullRank(ADVI):
             assert torch.all(constraints.positive_definite.check(sigma))
         except:
             eigvals = torch.linalg.eigh(sigma)[0]
-            print('Sigma not PD, eigvals <= 0:', eigvals[eigvals <= 0])
+            print('Sigma not PD, eigvals <= 0:', eigvals[eigvals <= 0], torch.allclose(sigma, sigma.mT))
 
         # Straight-through trick to compute natural gradients
         e_x.retain_grad() 
@@ -747,28 +680,27 @@ class FullRank(ADVI):
         return (e_x, e_x_sq)
 
     def rsample(self, mean_params, batch_size):
-        mu, e_x_sq = mean_params # mu.shape == (T * state_dim)
+        mu, e_x_sq = mean_params # mu.shape == (D, )
         e_x_sq = e_x_sq.diagonal(dim1=-2, dim2=-1).diag_embed() + (e_x_sq.tril(-1) + e_x_sq.tril(-1).mT) / 2
-        sigma = e_x_sq - torch.matmul(mu.unsqueeze(-1), mu.unsqueeze(0)) # (T * state_dim, T * state_dim)
+        sigma = e_x_sq - torch.matmul(mu.unsqueeze(-1), mu.unsqueeze(0)) # (D, D)
 
         # Instantiate current variational distribution
         dist = self.dist(loc=mu, covariance_matrix=sigma)
 
         # Draw samples, compute log_abs_det_jacobian and entropy
         unconstrained_samples = dist.rsample((batch_size, ))
-        samples = self.transform.inv(unconstrained_samples) # (batch_size, *param_shape)
-        log_abs_det_jacobian = -self.transform.log_abs_det_jacobian(samples) # (batch_size, *param_shape)
-        entropy = dist.entropy() # (*param_shape) if mean-field or (*param_shape[:-1]) if full-rank
+        samples = self.transform.inv(unconstrained_samples) # (batch_size, D)
+        log_abs_det_jacobian = -self.transform.log_abs_det_jacobian(samples) # (batch_size, D)
+        entropy = dist.entropy() # scalar
 
-        # Return (samples, log_abs_det_jacobian, entropy) of shape (batch_size, *param_shape), (batch_size, ), scalar
+        # Return (samples, log_abs_det_jacobian, entropy) of shape (batch_size, D), (batch_size, ), scalar
         return samples, log_abs_det_jacobian.reshape((batch_size, -1)).sum(-1), entropy.sum()
 
     def forward(self, batch_size):
-        nat_params = self.nat_params()              # (T * state_dim), (T * state_dim, T * tate_dim)
-        mean_params = self.expectations(nat_params) # ((T, state_dim), (T, state_dim, state_dim), (T - 1, state_dim, state_dim)), scalar
-        samples, log_abs_det_jacobian, entropy = self.rsample(mean_params, batch_size) # (batch_size, T, state_dim), (batch_size, )
+        nat_params = self.nat_params()              # (D, ), (D, D)
+        mean_params = self.expectations(nat_params) # (D, ), (D, D)
+        samples, log_abs_det_jacobian, entropy = self.rsample(mean_params, batch_size) # (batch_size, D), (batch_size, ), scalar
         return nat_params, mean_params, samples, log_abs_det_jacobian, entropy
-        #return nat_params, mean_params, None, None, entropy
 
     # Must be called after loss.backward(), before optimizer.step()
     def update_nat_grad(self, nat_params, mean_params):
@@ -784,5 +716,120 @@ class FullRank(ADVI):
             # dtheta/deta, eta (consrained -0.5 Lambda) -> theta (unconstrained s, r)
             dual_lambda = fwAD.make_dual(neg_half_lambda, e_x_sq.grad + neg_half_lambda)
             dual_chol_lambda = self.nat_to_unc(dual_lambda)
-            assert fwAD.unpack_dual(dual_chol_lambda).tangent is not None
             self.chol_lambda.grad = fwAD.unpack_dual(dual_chol_lambda).tangent
+            assert self.chol_lambda.grad is not None
+
+    def to_torch_dist(self):
+        pass
+
+class MeanField(ADVI):
+    def __init__(self, init_info=0, init_inv_scale=1, transform=None):
+        # Initialize base dist
+        super().__init__(transform)
+        self.dist = D.normal.Normal
+
+        # Validate args
+        self.arg_transforms = {'inv_scale': SoftplusTransform()}
+        assert torch.all(constraints.positive.check(init_inv_scale))
+
+        # Initialize information (inv(covariance) * loc) parameters
+        self.info = nn.Parameter(init_info) # (D, )
+
+        # Initialize precision (inv(covariance)) parameters
+        unconstrained_inv_scale = self.arg_transforms['inv_scale'].inv(init_inv_scale)
+        self.inv_scale = nn.Parameter(unconstrained_inv_scale) # (D, )        
+
+    # Maps unconstrained sqrt(Lambda) = 1/scale -> -0.5 * Lambda = -0.5 * 1/var
+    def unc_to_nat(self, unconstrained_inv_scale):
+        # Transform Cholesky(Lambda) to the constrained values (i.e. lower Cholesky)
+        inv_scale = self.arg_transforms['inv_scale'](unconstrained_inv_scale)
+        #print(chol_diag)
+
+        # Calculate Lambda
+        inv_var = inv_scale**2 # (D, )
+
+        # Calculate -0.5*Lambda (the natural parameter)
+        neg_half_lambda = -0.5 * inv_var
+
+        return neg_half_lambda
+
+    # Maps -0.5 Lambda -> unconstrained Cholesky of Lambda
+    def nat_to_unc(self, neg_half_lambda):
+        # Calculate Lambda from -0.5 Lambda (the natural parameter)
+        inv_var = -2 * neg_half_lambda
+        
+        # Calculate Cholesky(Lambda)
+        inv_scale = torch.sqrt(inv_var)
+        
+        # Transform to unconstrained diagonal entries
+        unconstrained_inv_scale = self.arg_transforms['inv_scale'].inv(inv_scale)
+
+        return unconstrained_inv_scale
+
+    def nat_params(self):
+        inv_var = self.unc_to_nat(self.inv_scale)
+        return self.info, inv_var # (D, ), (D, D)
+    
+    def expectations(self, nat_params):
+        # Return E(X) = mu and E(X^2) = sigma + mu @ mu.T
+        eta, neg_half_lambda = nat_params # eta.shape == (D, )
+        inv_var = -2 * neg_half_lambda # (D, )
+
+        # Compute expected statistics
+        var = 1.0 / inv_var
+        mu = eta * var
+        e_x_sq = var + mu**2
+        e_x = mu + 0
+
+        # Check constraints
+        assert torch.all(torch.isfinite(mu))
+        assert torch.all(var > 0)
+        
+        # Straight-through trick to compute natural gradients
+        e_x.retain_grad() 
+        e_x_sq.retain_grad()
+
+        # Return mean_params = (mu, e_x_sq)
+        return (e_x, e_x_sq)
+
+    def rsample(self, mean_params, batch_size):
+        mu, e_x_sq = mean_params # mu.shape == (D, )
+        scale = torch.sqrt(e_x_sq - mu**2) # (D, )
+
+        # Instantiate current variational distribution
+        dist = self.dist(loc=mu, scale=scale)
+
+        # Draw samples, compute log_abs_det_jacobian and entropy
+        unconstrained_samples = dist.rsample((batch_size, ))
+        samples = self.transform.inv(unconstrained_samples) # (batch_size, D)
+        log_abs_det_jacobian = -self.transform.log_abs_det_jacobian(samples) # (batch_size, D)
+        entropy = dist.entropy() # (D, )
+
+        # Return (samples, log_abs_det_jacobian, entropy) of shape (batch_size, D), (batch_size, ), scalar
+        return samples, log_abs_det_jacobian.reshape((batch_size, -1)).sum(-1), entropy.sum()
+
+    def forward(self, batch_size):
+        nat_params = self.nat_params()              # (D, ), (D, )
+        mean_params = self.expectations(nat_params) # (D, ), (D, )
+        samples, log_abs_det_jacobian, entropy = self.rsample(mean_params, batch_size) # (batch_size, D), (batch_size, ), scalar
+        return nat_params, mean_params, samples, log_abs_det_jacobian, entropy
+
+    # Must be called after loss.backward(), before optimizer.step()
+    def update_nat_grad(self, nat_params, mean_params):
+        eta, neg_half_lambda = nat_params
+        mu, e_x_sq = mean_params
+
+        # manually set eta.grad to mu.grad, plus eta (which is the nat grad of the neg entropy)
+        self.info.grad = mu.grad + eta
+        
+        # for the constrained parameter, run a forward mode step with nat_to_unc (the inverse of unc_to_nat)
+        with fwAD.dual_level():
+            # remember to add neg_half_Lambda to the grad from the entropy term
+            # dtheta/deta, eta (consrained -0.5 Lambda) -> theta (unconstrained s, r)
+            dual_inv_var = fwAD.make_dual(neg_half_lambda, e_x_sq.grad + neg_half_lambda)
+            dual_inv_scale = self.nat_to_unc(dual_inv_var)
+            assert fwAD.unpack_dual(dual_inv_scale).tangent is not None
+            self.inv_scale.grad = fwAD.unpack_dual(dual_inv_scale).tangent
+
+    def to_torch_dist(self):
+        pass
