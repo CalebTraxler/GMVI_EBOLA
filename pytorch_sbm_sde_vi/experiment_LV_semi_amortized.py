@@ -135,6 +135,7 @@ def train(device, model, theta, amort_lr, infer_lr, amort_iters, infer_iters, ba
     T, state_dim, obs_dim, dt = model.N, model.state_dim, model.obs_dim, model.dt
     torch.manual_seed(seed)
     print('seed', seed)
+    sys.stdout.flush()
     
     # Initialize posterior q(x)
     init_loc, init_chol_precision_diag, init_chol_precision_off = init_prior(model, T, dt, theta)
@@ -189,7 +190,8 @@ def train(device, model, theta, amort_lr, infer_lr, amort_iters, infer_iters, ba
                 print('Test inference loss hist:', test_loss_hist)
             print('Train loss:', loss.item())
             print('Train loss parts:', [tmp.mean() for tmp in loss_parts])
-            print()
+            print('Time elapsed', times[-1])
+            
             if progress_dir is not None:
                 progress_file = '{}/iter{}.pt'.format(progress_dir, it)
                 a, b = it - print_every + 1, it + 1
@@ -199,6 +201,10 @@ def train(device, model, theta, amort_lr, infer_lr, amort_iters, infer_iters, ba
                                  'times': times[a:b],
                                  'means': mean_hist[a:b]}
                 torch.save(progress_dict, progress_file)
+                print('Saved progress to', progress_file)
+
+            print()
+            sys.stdout.flush()
         
         if it < amort_iters:
             # Take gradient step
