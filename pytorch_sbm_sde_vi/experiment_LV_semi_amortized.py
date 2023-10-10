@@ -139,7 +139,8 @@ def train(device, model, theta, amort_lr, infer_lr, amort_iters, infer_iters, ba
     # Initialize posterior q(x)
     init_loc, init_chol_precision_diag, init_chol_precision_off = init_prior(model, T, dt, theta)
     q_x = GaussMarkovCholesky(init_loc.clone(), init_chol_precision_diag.clone(), init_chol_precision_off.clone(),
-                              ScaledSoftplusInvTransform(loc=1.0), net_arch=net_arch, net_init=net_init, pretrain_net=copy.deepcopy(pretrain_net))
+                              ScaledSoftplusInvTransform(loc=1.0), net_arch=net_arch, net_init=net_init,
+                              pretrain_net=copy.deepcopy(pretrain_net)).to(device)
     
     # Save initial state of q(x)
     q_x_init = copy.deepcopy(q_x)
@@ -156,7 +157,7 @@ def train(device, model, theta, amort_lr, infer_lr, amort_iters, infer_iters, ba
     
     # Load test sequences
     if y_dict_test is not None:
-        y_test, y_test_idx = y_dict_test['y'], y_dict_test['y_idx']
+        y_test, y_test_idx = y_dict_test['y'].to(device), y_dict_test['y_idx'].to(device)
         
     if progress_dir is not None and not os.path.exists(progress_dir):
         os.makedirs(progress_dir)
@@ -227,7 +228,7 @@ def infer(infer_lr, infer_iters, num_samples, q_x, model, y, y_idx, theta, dt, T
     # Fully-optimized inference loop
     for jt in range(infer_iters + 1):
         #infer_optim.zero_grad()
-        loss, loss_parts, x, nat_params, mean_params, _, _ = calc_elbo(num_samples, q_x, model, y, y_idx, theta, dt, T, p_x0, seed=None)
+        loss, loss_parts, x, nat_params, mean_params = calc_elbo(num_samples, q_x, model, y, y_idx, theta, dt, T, p_x0, seed=None)
         losses.append(loss.item())
         if x is None:
             return None, None
@@ -282,7 +283,7 @@ def calc_elbo(num_samples, q_x, model, y, y_idx, theta, dt, T, p_x0, seed=None, 
     #print('log abs(det(jac))', loss_parts[2])
     #print('entropy', loss_parts[3])
     
-    return loss, loss_parts, x, nat_params, mean_params, log_p_x_t, log_p_y_t
+    return loss, loss_parts, x, nat_params, mean_params
 
 def main():
     T = 30

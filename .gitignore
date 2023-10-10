@@ -5,4 +5,5 @@ notes/
 pytorch_sbm_sde_vi/python_notebooks
 pytorch_sbm_sde_vi/archive
 pytorch_sbm_sde_vi/results
+pytorch_sbm_sde_vi/logs
 *.pyc

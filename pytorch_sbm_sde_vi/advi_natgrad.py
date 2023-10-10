@@ -327,7 +327,7 @@ class UnivariateGaussMarkovCholesky(ADVI):
         #mu = mu.detach() + self.info - self.info.detach()
         #e_x_sq = e_x_sq.detach() - 0.5*lambda_diag  + (0.5*lambda_diag).detach()
         #e_x_pair = e_x_pair.detach() - 0.5*lambda_off  + (0.5*lambda_off).detach()
-        e_x.retain_grad() 
+        e_x.retain_grad()
         e_x_sq.retain_grad()
         e_x_pair.retain_grad()
 
@@ -538,7 +538,7 @@ class GaussMarkovCholesky(ADVI):
         #mu = mu.detach() + self.info - self.info.detach()
         #e_x_sq = e_x_sq.detach() - 0.5*lambda_diag  + (0.5*lambda_diag).detach()
         #e_x_pair = e_x_pair.detach() - 0.5*lambda_off  + (0.5*lambda_off).detach()
-        e_x.retain_grad() 
+        e_x.retain_grad()
         e_x_sq.retain_grad()
         e_x_pair.retain_grad()
 
@@ -673,7 +673,7 @@ class FullRank(ADVI):
             print('Sigma not PD, eigvals <= 0:', eigvals[eigvals <= 0], torch.allclose(sigma, sigma.mT))
 
         # Straight-through trick to compute natural gradients
-        e_x.retain_grad() 
+        e_x.retain_grad()
         e_x_sq.retain_grad()
 
         # Return mean_params = (mu, e_x_sq)
@@ -786,7 +786,7 @@ class MeanField(ADVI):
         assert torch.all(var > 0)
         
         # Straight-through trick to compute natural gradients
-        e_x.retain_grad() 
+        e_x.retain_grad()
         e_x_sq.retain_grad()
 
         # Return mean_params = (mu, e_x_sq)

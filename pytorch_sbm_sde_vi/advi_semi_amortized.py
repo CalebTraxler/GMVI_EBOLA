@@ -260,9 +260,9 @@ class GaussMarkovCholesky(ADVI):
             print('Sigma not PD, eigvals <= 0:', eigvals[eigvals <= 0], torch.allclose(sigma, sigma.mT))
 
         # Straight-through trick to compute natural gradients
-        if e_x.requires_grad: e_x.retain_grad() 
-        if e_x_sq.requires_grad: e_x_sq.retain_grad()
-        if e_x_pair.requires_grad: e_x_pair.retain_grad()
+        e_x.retain_grad()
+        e_x_sq.retain_grad()
+        e_x_pair.retain_grad()
 
         # Compute entropy
         entropy = big_H + 0.5 * self.state_dim * self.T * (1 + torch.log(2*np.pi*torch.ones([]))) # (batch_size, )
@@ -439,7 +439,7 @@ class FullRank(ADVI):
             print('Sigma not PD, eigvals <= 0:', eigvals[eigvals <= 0], torch.allclose(sigma, sigma.mT))
 
         # Straight-through trick to compute natural gradients
-        e_x.retain_grad() 
+        e_x.retain_grad()
         e_x_sq.retain_grad()
 
         # Return mean_params = (mu, e_x_sq)
@@ -498,3 +498,19 @@ class FullRank(ADVI):
         info_grad, chol_lambda_grad = g
         self.info = self.info - lr * info_grad
         self.chol_lambda = self.chol_lambda - lr * chol_lambda_grad
+
+    def update_nat_grad(self, nat_params, mean_params):
+        eta, neg_half_lambda = nat_params
+        mu, e_x_sq = mean_params
+
+        # manually set eta.grad to mu.grad, plus eta (which is the nat grad of the neg entropy)
+        self.info_init.grad = mu.grad + eta #(commented out bc entropy is computed as a fn of mu)
+        
+        # for the constrained parameter, run a forward mode step with ntou (the inverse of uton)
+        with fwAD.dual_level():
+            # remember to add neg_half_Lambda to the grad from the entropy term
+            # dtheta/deta, eta (consrained -0.5 Lambda) -> theta (unconstrained s, r)
+            dual_lambda = fwAD.make_dual(neg_half_lambda, e_x_sq.grad + neg_half_lambda)
+            dual_chol_lambda = self.nat_to_unc(dual_lambda, neg_half=True)
+            self.chol_lambda_init.grad = fwAD.unpack_dual(dual_chol_lambda).tangent
+            assert self.chol_lambda_init.grad is not None
