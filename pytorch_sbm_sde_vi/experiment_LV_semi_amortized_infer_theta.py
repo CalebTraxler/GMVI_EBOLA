@@ -212,7 +212,7 @@ def train(device, y_dict_train, model, theta, amort_lr, infer_lr, amort_iters, i
         if it % print_every == 0:
             print('Iteration', it)
             if y_dict_test is not None:
-                print('Test loss: {}'.format(losses_test[-1]))
+                print('Test loss: {}'.format(test_loss.item()))
             print('Train loss:', loss.item())
             print('Time elapsed', times[-1])
 
@@ -274,7 +274,7 @@ def infer(infer_lr, infer_iters, num_samples, q_x, q_theta, model, theta, y, y_i
             calc_elbo(num_samples, q_x, q_theta, model, theta, y, y_idx,
                       seed=None, N=N, outer_loss=outer_loss, infer_theta=infer_theta)
         loss_hist.append(loss.item())
-        
+
         if jt < infer_iters:
             # Take gradient step
             if infer_theta == 2:

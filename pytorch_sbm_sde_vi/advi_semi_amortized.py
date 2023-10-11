@@ -476,7 +476,7 @@ class FullRank(ADVI):
 
         if nat_grad:
             mu_grad = torch.autograd.grad(loss, mu, create_graph=create_graph, retain_graph=True)[0]
-            e_x_sq_grad = torch.autograd.grad(loss, e_x_sq, create_graph=create_graph)[0]
+            e_x_sq_grad = torch.autograd.grad(loss, e_x_sq, create_graph=create_graph, retain_graph=True)[0]
         
             # manually set eta.grad to mu.grad, plus eta (which is the nat grad of the neg entropy)
             info_grad = mu_grad + eta #(commented out bc entropy is computed as a fn of mu)
@@ -492,7 +492,7 @@ class FullRank(ADVI):
 
         else:
             info_grad = torch.autograd.grad(loss, info, create_graph=create_graph, retain_graph=True)[0]
-            chol_lambda_grad = torch.autograd.grad(loss, chol_lambda, create_graph=create_graph)[0]
+            chol_lambda_grad = torch.autograd.grad(loss, chol_lambda, create_graph=create_graph, retain_graph=True)[0]
 
         return info_grad, chol_lambda_grad
 
