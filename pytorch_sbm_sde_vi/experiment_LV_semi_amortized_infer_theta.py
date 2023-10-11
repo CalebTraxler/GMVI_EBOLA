@@ -1,4 +1,4 @@
-import sys, os, copy, time
+import sys, os, copy, time, gc
 import torch
 from torch import optim
 from torch import distributions as D
@@ -138,15 +138,18 @@ def init_q_theta(model):
 
 def train(device, y_dict_train, model, theta, amort_lr, infer_lr, amort_iters, infer_iters, batch_size, num_samples,
           net_arch=None, net_init=None, pretrain_net=None, seed=0, print_every=10, y_dict_test=None,
-          nat_grad=False, progress_dir=None):
+          nat_grad=False, progress_dir=None, infer_theta=1):
     T, state_dim, obs_dim, dt = model.N, model.state_dim, model.obs_dim, model.dt
     torch.manual_seed(seed)
     print('seed', seed)
     print('net_init', net_init)
     print('device', device)
+    print('infer_theta_mode', infer_theta)
     
     # Initialize posterior q(theta)
     fix_theta = theta is not None
+    if fix_theta:
+        assert infer_theta == 0
     q_theta = init_q_theta(model).to(device) if not fix_theta else None
     print('q(theta)', q_theta)
     sys.stdout.flush()
@@ -189,8 +192,9 @@ def train(device, y_dict_train, model, theta, amort_lr, infer_lr, amort_iters, i
     for it in range(amort_iters + 1): #tqdm(range(amort_iters + 1)):
         # Check test loss
         if it % print_every == 0 and y_dict_test is not None:
-            test_loss, _, _, _, _ = infer(infer_lr, infer_iters, num_samples, q_x, q_theta, model, theta, y_test, y_test_idx,
-                              nat_grad=nat_grad, seed=None, N=num_train + num_test)
+            test_loss, _, _, _, _ = \
+                infer(infer_lr, infer_iters, num_samples, q_x, q_theta, model, theta, y_test, y_test_idx,
+                      nat_grad=nat_grad, seed=None, N=num_test, infer_theta=infer_theta)
             losses_test.append(test_loss.item())
         
         # Draw a batch of training sequences
@@ -201,7 +205,7 @@ def train(device, y_dict_train, model, theta, amort_lr, infer_lr, amort_iters, i
         amort_optim.zero_grad()
         loss, nat_params_theta, mean_params_theta, _, _ = \
             infer(infer_lr, infer_iters, num_samples, q_x, q_theta, model, theta, y, y_idx,
-                  nat_grad=nat_grad, seed=None, N=num_train)
+                  nat_grad=nat_grad, seed=None, N=num_train, infer_theta=infer_theta)
         if loss is None: return None
         losses.append(loss.item())
 
@@ -230,12 +234,17 @@ def train(device, y_dict_train, model, theta, amort_lr, infer_lr, amort_iters, i
         if it < amort_iters:
             # Take gradient step
             loss.backward()
-            if nat_grad: q_theta.update_nat_grad(nat_params_theta, mean_params_theta)
+            if infer_theta == 1 and nat_grad:
+                q_theta.update_nat_grad(nat_params_theta, mean_params_theta)
+            
             torch.nn.utils.clip_grad_norm_(q_x.parameters(), 5.0)
-            #torch.nn.utils.clip_grad_norm_(q_theta.parameters(), 5.0)
+            if infer_theta == 2 or not nat_grad:
+                torch.nn.utils.clip_grad_norm_(q_theta.parameters(), 5.0)
             
             amort_optim.step()
             times.append(time.time() - t0)
+
+        gc.collect()
 
     print('\nAll finished! Now, we need to check outputs to see if things worked...')
     
@@ -250,7 +259,8 @@ def train(device, y_dict_train, model, theta, amort_lr, infer_lr, amort_iters, i
 
     return out
 
-def infer(infer_lr, infer_iters, num_samples, q_x, q_theta, model, theta, y, y_idx, nat_grad=False, seed=None, N=0):
+def infer(infer_lr, infer_iters, num_samples, q_x, q_theta, model, theta, y, y_idx,
+          nat_grad=False, seed=None, N=0, infer_theta=1):
     # Encode q(theta, x|y) = q(theta) q(x|y)
     q_theta.reset()
     q_x.encode(y, y_idx)
@@ -260,20 +270,28 @@ def infer(infer_lr, infer_iters, num_samples, q_x, q_theta, model, theta, y, y_i
         #infer_optim.zero_grad()
         outer_loss = jt == infer_iters
         loss, nat_params_theta, mean_params_theta, nat_params_x, mean_params_x = \
-            calc_elbo(num_samples, q_x, q_theta, model, theta, y, y_idx, seed=None, N=N, outer_loss=outer_loss)
+            calc_elbo(num_samples, q_x, q_theta, model, theta, y, y_idx,
+                      seed=None, N=N, outer_loss=outer_loss, infer_theta=infer_theta)
         
         if jt < infer_iters:
             # Take gradient step
-            #g_theta = q_theta.backward(loss, nat_params_theta, mean_params_theta, nat_grad=nat_grad)
+            if infer_theta == 2:
+                g_theta = q_theta.backward(loss, nat_params_theta, mean_params_theta, nat_grad=nat_grad)
             g_x = q_x.backward(loss, nat_params_x, mean_params_x, nat_grad=nat_grad)
+            
             #torch.nn.utils.clip_grad_norm_(q_x.parameters(), 5.0)
             #torch.nn.utils.clip_grad_norm_(q_theta.parameters(), 5.0)
-            #q_theta.step(infer_lr, g_theta)
+            
+            if infer_theta == 2:
+                q_theta.step(infer_lr, g_theta)
             q_x.step(infer_lr, g_x)
+
+        gc.collect()
             
     return loss, nat_params_theta, mean_params_theta, nat_params_x, mean_params_x
 
-def calc_elbo(num_samples, q_x, q_theta, model, theta, y, y_idx, seed=None, N=0, outer_loss=True):
+def calc_elbo(num_samples, q_x, q_theta, model, theta, y, y_idx,
+              seed=None, N=0, outer_loss=True, infer_theta=1):
     if seed is not None:
         torch.manual_seed(seed)
     batch_size = y.shape[0]
@@ -283,8 +301,8 @@ def calc_elbo(num_samples, q_x, q_theta, model, theta, y, y_idx, seed=None, N=0,
     min_x = model.transform[-1].loc
     
     # Sample theta ~ q(theta)
-    infer_theta = theta is None
-    if infer_theta:
+    #infer_theta = theta is None
+    if infer_theta > 0:
         nat_params_theta, mean_params_theta, theta, log_abs_det_jac_theta, entropy_theta = q_theta(num_samples * batch_size) # theta.shape == (batch_size, num_params)
         theta = theta.reshape((num_samples, batch_size, 1, -1))
         log_abs_det_jac_theta = log_abs_det_jac_theta.reshape((num_samples, batch_size))
@@ -317,7 +335,7 @@ def calc_elbo(num_samples, q_x, q_theta, model, theta, y, y_idx, seed=None, N=0,
 
     # Compute negative ELBO loss
     loss = -(log_p_x.mean() + log_p_y.mean() + log_abs_det_jac_x.mean() + entropy_x) / batch_size
-    if infer_theta and outer_loss:
+    if (infer_theta == 1 and outer_loss) or infer_theta == 2:
         # Compute log p(theta)
         log_p_theta = model.theta_log_prob(theta).reshape((num_samples, batch_size))
         
@@ -326,7 +344,9 @@ def calc_elbo(num_samples, q_x, q_theta, model, theta, y, y_idx, seed=None, N=0,
 
     return loss, nat_params_theta, mean_params_theta, nat_params_x, mean_params_x
 
-def main():
+def main(infer_theta_mode):
+    assert infer_theta_mode in [0, 1, 2], 'Unrecognized infer theta choice'
+
     T = 30
     dt = 0.2
     c = 1.0
@@ -335,7 +355,7 @@ def main():
 
     # Training parameters
     seed = 200
-    amort_iters = 1000
+    amort_iters = 50 #1000
     batch_size = 100
     infer_iters = 10
     num_samples = 20
@@ -348,7 +368,7 @@ def main():
     x0_file = '{}/p_x0.pt'.format(in_dir)
 
     # Output files
-    out_dir = 'results/sim/LV_SP_dt0-2_infer_theta/semi_amortized_infer_iters10'
+    out_dir = 'results/sim/LV_SP_dt0-2_infer_theta/infer_theta{}'.format(infer_theta_mode)
     out_file = '{}/out.pt'.format(out_dir)
 
     # Load input
@@ -361,8 +381,8 @@ def main():
     model.fix_obs_scale = True
     
     # Train
-    out = train(device, y_dict_train, model, None, 1e-4, 1e-3, amort_iters, infer_iters, batch_size, num_samples,
-                pretrain_net=pretrain_net, seed=seed, print_every=10,
+    out = train(device, y_dict_train, model, None, 1e-4, 1e-4, amort_iters, infer_iters, batch_size, num_samples,
+                pretrain_net=pretrain_net, seed=seed, print_every=10, infer_theta=infer_theta_mode,
                 y_dict_test=y_dict_test, nat_grad=True, progress_dir=out_dir)
 
     # Save output
@@ -370,4 +390,4 @@ def main():
     print('Output saved to', out_file)
 
 if __name__ == "__main__":
-    main()
+    main(int(sys.argv[1]))
