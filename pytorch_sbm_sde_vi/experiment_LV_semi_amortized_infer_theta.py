@@ -1,4 +1,4 @@
-import sys, os, copy, time, gc
+import sys, os, copy, time
 import torch
 from torch import optim
 from torch import distributions as D
@@ -194,7 +194,7 @@ def train(device, y_dict_train, model, theta, amort_lr, infer_lr, amort_iters, i
         if it % print_every == 0 and y_dict_test is not None:
             test_loss, _, _, _, _ = \
                 infer(infer_lr, infer_iters, num_samples, q_x, q_theta, model, theta, y_test, y_test_idx,
-                      nat_grad=nat_grad, seed=None, N=num_test, infer_theta=infer_theta)
+                      nat_grad=nat_grad, seed=None, N=num_test, infer_theta=infer_theta, eval_mode=True)
             losses_test.append(test_loss.item())
         
         # Draw a batch of training sequences
@@ -222,10 +222,12 @@ def train(device, y_dict_train, model, theta, amort_lr, infer_lr, amort_iters, i
                 a, b = it - print_every + 1, it + 1
                 progress_dict = {'q_x': q_x,
                                  'losses': losses[a:b],
-                                 'losses_test': losses_test[-1],
                                  'times': times[a:b]}
+                if y_dict_test is not None:
+                    progress_dict['losses_test'] = losses_test[-1]
                 if not fix_theta:
                     progress_dict['q_theta'] = q_theta
+
                 torch.save(progress_dict, progress_file)
                 print('Saved progress to', progress_file)
             print()
@@ -244,8 +246,6 @@ def train(device, y_dict_train, model, theta, amort_lr, infer_lr, amort_iters, i
             amort_optim.step()
             times.append(time.time() - t0)
 
-        gc.collect()
-
     print('\nAll finished! Now, we need to check outputs to see if things worked...')
     
     out = {'q_x': q_x,
@@ -260,7 +260,7 @@ def train(device, y_dict_train, model, theta, amort_lr, infer_lr, amort_iters, i
     return out
 
 def infer(infer_lr, infer_iters, num_samples, q_x, q_theta, model, theta, y, y_idx,
-          nat_grad=False, seed=None, N=0, infer_theta=1):
+          nat_grad=False, seed=None, N=0, infer_theta=1, eval_mode=False):
     # Encode q(theta, x|y) = q(theta) q(x|y)
     q_theta.reset()
     q_x.encode(y, y_idx)
@@ -276,8 +276,8 @@ def infer(infer_lr, infer_iters, num_samples, q_x, q_theta, model, theta, y, y_i
         if jt < infer_iters:
             # Take gradient step
             if infer_theta == 2:
-                g_theta = q_theta.backward(loss, nat_params_theta, mean_params_theta, nat_grad=nat_grad)
-            g_x = q_x.backward(loss, nat_params_x, mean_params_x, nat_grad=nat_grad)
+                g_theta = q_theta.backward(loss, nat_params_theta, mean_params_theta, nat_grad=nat_grad, eval_mode=eval_mode)
+            g_x = q_x.backward(loss, nat_params_x, mean_params_x, nat_grad=nat_grad, eval_mode=eval_mode)
             
             #torch.nn.utils.clip_grad_norm_(q_x.parameters(), 5.0)
             #torch.nn.utils.clip_grad_norm_(q_theta.parameters(), 5.0)
@@ -285,8 +285,6 @@ def infer(infer_lr, infer_iters, num_samples, q_x, q_theta, model, theta, y, y_i
             if infer_theta == 2:
                 q_theta.step(infer_lr, g_theta)
             q_x.step(infer_lr, g_x)
-
-        gc.collect()
             
     return loss, nat_params_theta, mean_params_theta, nat_params_x, mean_params_x
 
@@ -355,9 +353,9 @@ def main(infer_theta_mode):
 
     # Training parameters
     seed = 200
-    amort_iters = 50 #1000
+    amort_iters = 1000
     batch_size = 100
-    infer_iters = 10
+    infer_iters = 20
     num_samples = 20
     
     # Input files
