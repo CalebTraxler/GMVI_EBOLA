@@ -192,10 +192,10 @@ def train(device, y_dict_train, model, theta, amort_lr, infer_lr, amort_iters, i
     for it in range(amort_iters + 1): #tqdm(range(amort_iters + 1)):
         # Check test loss
         if it % print_every == 0 and y_dict_test is not None:
-            test_loss, _, _, _, _ = \
+            test_loss, test_loss_hist, _, _, _, _ = \
                 infer(infer_lr, infer_iters, num_samples, q_x, q_theta, model, theta, y_test, y_test_idx,
                       nat_grad=nat_grad, seed=None, N=num_test, infer_theta=infer_theta, eval_mode=True)
-            losses_test.append(test_loss.item())
+            losses_test.append(test_loss_hist)
         
         # Draw a batch of training sequences
         rnd = torch.randint(num_train, (batch_size, ))
@@ -203,11 +203,11 @@ def train(device, y_dict_train, model, theta, amort_lr, infer_lr, amort_iters, i
         
         # Run inference optimization and compute loss
         amort_optim.zero_grad()
-        loss, nat_params_theta, mean_params_theta, _, _ = \
+        loss, loss_hist, nat_params_theta, mean_params_theta, _, _ = \
             infer(infer_lr, infer_iters, num_samples, q_x, q_theta, model, theta, y, y_idx,
                   nat_grad=nat_grad, seed=None, N=num_train, infer_theta=infer_theta)
         if loss is None: return None
-        losses.append(loss.item())
+        losses.append(loss_hist)
 
         if it % print_every == 0:
             print('Iteration', it)
@@ -264,6 +264,7 @@ def infer(infer_lr, infer_iters, num_samples, q_x, q_theta, model, theta, y, y_i
     # Encode q(theta, x|y) = q(theta) q(x|y)
     q_theta.reset()
     q_x.encode(y, y_idx)
+    loss_hist = []
     
     # Fully-optimized inference loop
     for jt in range(infer_iters + 1):
@@ -272,6 +273,7 @@ def infer(infer_lr, infer_iters, num_samples, q_x, q_theta, model, theta, y, y_i
         loss, nat_params_theta, mean_params_theta, nat_params_x, mean_params_x = \
             calc_elbo(num_samples, q_x, q_theta, model, theta, y, y_idx,
                       seed=None, N=N, outer_loss=outer_loss, infer_theta=infer_theta)
+        loss_hist.append(loss.item())
         
         if jt < infer_iters:
             # Take gradient step
@@ -286,7 +288,7 @@ def infer(infer_lr, infer_iters, num_samples, q_x, q_theta, model, theta, y, y_i
                 q_theta.step(infer_lr, g_theta)
             q_x.step(infer_lr, g_x)
             
-    return loss, nat_params_theta, mean_params_theta, nat_params_x, mean_params_x
+    return loss, loss_hist, nat_params_theta, mean_params_theta, nat_params_x, mean_params_x
 
 def calc_elbo(num_samples, q_x, q_theta, model, theta, y, y_idx,
               seed=None, N=0, outer_loss=True, infer_theta=1):
