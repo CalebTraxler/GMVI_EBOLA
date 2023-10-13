@@ -92,6 +92,7 @@ def train(model, train_args, y, y_idx, q_x_init, q_theta_init=None):
     q_x = load_q_x(x_post_dist, q_x_init, y, y_idx)
     print('Using variational distribution', q_x.__class__.__name__)
     print(q_x.transform)
+    sys.stdout.flush()
     
     # Save initial state of q(x)
     q_theta_init = copy.deepcopy(q_theta)
@@ -156,6 +157,7 @@ def train(model, train_args, y, y_idx, q_x_init, q_theta_init=None):
         
         if it % print_every == 0:
             print('Iteration {} loss: {}'.format(it, losses[-1]))
+            sys.stdout.flush()
         
         if it < num_iters:
             # Take gradient step
@@ -202,10 +204,11 @@ def run_experiments(progress_dir, semi_amortized_iters, model, train_args, y, y_
         q_theta_init = init_dict['q_theta']
         out.append(train(model, train_args, y, y_idx, q_x_init, q_theta_init))
         print()
+        sys.stdout.flush()
     return out
 
 
-def main():
+def main(i):
     # Initialize model
     T = 30
     dt = 0.2
@@ -231,7 +234,7 @@ def main():
 
     # Output files
     out_dir = 'results/sim/LV_SP_dt0-2_infer_theta/infer_theta2'
-    out_file = '{}/full_optim.pt'.format(out_dir)
+    out_file = '{}/full_optim_iter{}.pt'.format(out_dir, i)
 
     # Training hyperparameters
     train_args = {
@@ -246,12 +249,13 @@ def main():
         "print_every": 500,
         "save_iters": {0, 20, 100, 1000, 5000}
     }
-
-    semi_amortized_iters = [0, 10, 100, 1000]
-    out = run_experiments(out_dir, semi_amortized_iters, model, train_args, y, y_idx)
+    init_dict = torch.load('{}/iter{}.pt'.format(progress_dir, i))
+    q_x_init = init_dict['q_x']
+    q_theta_init = init_dict['q_theta']
+    out = train(model, train_args, y, y_idx, q_x_init, q_theta_init)
 
     # Save output
     torch.save(out, out_file)
 
 if __name__ == "__main__":
-    main()
+    main(int(sys.argv[1])) # 0, 10, 100, 1000
