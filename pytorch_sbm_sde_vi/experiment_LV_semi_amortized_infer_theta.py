@@ -188,13 +188,13 @@ def train(device, y_dict_train, model, theta, amort_lr, infer_lr, amort_iters, i
     if progress_dir is not None and not os.path.exists(progress_dir):
         os.makedirs(progress_dir)
     
-    # Amortized inference loop
+    # Semi-amortized inference loop
     for it in range(amort_iters + 1): #tqdm(range(amort_iters + 1)):
         # Check test loss
         if it % print_every == 0 and y_dict_test is not None:
             test_loss, test_loss_hist, _, _, _, _ = \
                 infer(infer_lr, infer_iters, num_samples, q_x, q_theta, model, theta, y_test, y_test_idx,
-                      nat_grad=nat_grad, seed=None, N=num_test, infer_theta=infer_theta, eval_mode=True)
+                      nat_grad=nat_grad, seed=None, N=num_test, infer_theta=infer_theta, train_mode=False)
             losses_test.append(test_loss_hist)
         
         # Draw a batch of training sequences
@@ -260,11 +260,16 @@ def train(device, y_dict_train, model, theta, amort_lr, infer_lr, amort_iters, i
     return out
 
 def infer(infer_lr, infer_iters, num_samples, q_x, q_theta, model, theta, y, y_idx,
-          nat_grad=False, seed=None, N=0, infer_theta=1, eval_mode=False):
+          nat_grad=False, seed=None, N=0, infer_theta=1, train_mode=True):
     # Encode q(theta, x|y) = q(theta) q(x|y)
     q_theta.reset()
     q_x.encode(y, y_idx)
     loss_hist = []
+
+    # If eval_mode is on, don't create/retain grad graph at the end of each iteration
+    # Otherwise, will cause a memory leak
+    create_graph = train_mode
+    retain_graph = train_mode
     
     # Fully-optimized inference loop
     for jt in range(infer_iters + 1):
@@ -278,8 +283,10 @@ def infer(infer_lr, infer_iters, num_samples, q_x, q_theta, model, theta, y, y_i
         if jt < infer_iters:
             # Take gradient step
             if infer_theta == 2:
-                g_theta = q_theta.backward(loss, nat_params_theta, mean_params_theta, nat_grad=nat_grad, eval_mode=eval_mode)
-            g_x = q_x.backward(loss, nat_params_x, mean_params_x, nat_grad=nat_grad, eval_mode=eval_mode)
+                g_theta = q_theta.backward(loss, nat_params_theta, mean_params_theta, nat_grad=nat_grad,
+                                           create_graph=create_graph, retain_graph=True)
+            g_x = q_x.backward(loss, nat_params_x, mean_params_x, nat_grad=nat_grad,
+                               create_graph=create_graph, retain_graph=retain_graph)
             
             #torch.nn.utils.clip_grad_norm_(q_x.parameters(), 5.0)
             #torch.nn.utils.clip_grad_norm_(q_theta.parameters(), 5.0)

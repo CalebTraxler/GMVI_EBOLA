@@ -321,15 +321,14 @@ class GaussMarkovCholesky(ADVI):
             mean_params = log_abs_det_jacobian
         return nat_params, mean_params, samples, log_abs_det_jacobian, entropy
 
-    def backward(self, loss, nat_params, mean_params, nat_grad=False, eval_mode=False):
+    def backward(self, loss, nat_params, mean_params, nat_grad=False, create_graph=False, retain_graph=False):
         eta, neg_half_lambda_diag, neg_half_lambda_off = nat_params
         mu, e_x_sq, e_x_pair = mean_params
-        create_graph = not eval_mode
 
         if nat_grad:
             mu_grad = torch.autograd.grad(loss, mu, create_graph=create_graph, retain_graph=True)[0]
             e_x_sq_grad = torch.autograd.grad(loss, e_x_sq, create_graph=create_graph, retain_graph=True)[0]
-            e_x_pair_grad = torch.autograd.grad(loss, e_x_pair, create_graph=create_graph)[0]
+            e_x_pair_grad = torch.autograd.grad(loss, e_x_pair, create_graph=create_graph, retain_graph=retain_graph)[0]
         
             # manually set eta.grad to mu.grad, plus eta (which is the nat grad of the neg entropy)
             info_grad = mu_grad + eta #(commented out bc entropy is computed as a fn of mu)
@@ -347,7 +346,7 @@ class GaussMarkovCholesky(ADVI):
         else:
             info_grad = torch.autograd.grad(loss, info, create_graph=create_graph, retain_graph=True)[0]
             chol_diag_grad = torch.autograd.grad(loss, chol_diag, create_graph=create_graph, retain_graph=True)[0]
-            chol_off_grad = torch.autograd.grad(loss, chol_off, create_graph=create_graph)[0]
+            chol_off_grad = torch.autograd.grad(loss, chol_off, create_graph=create_graph, retain_graph=retain_graph)[0]
 
         return info_grad, chol_diag_grad, chol_off_grad
 
@@ -469,14 +468,13 @@ class FullRank(ADVI):
         samples, log_abs_det_jacobian, entropy = self.rsample(mean_params, batch_size) # (batch_size, D), (batch_size, ), scalar
         return nat_params, mean_params, samples, log_abs_det_jacobian, entropy
 
-    def backward(self, loss, nat_params, mean_params, nat_grad=False, eval_mode=False):
+    def backward(self, loss, nat_params, mean_params, nat_grad=False, create_graph=False, retain_graph=False):
         eta, neg_half_lambda = nat_params
         mu, e_x_sq = mean_params
-        create_graph = not eval_mode
 
         if nat_grad:
             mu_grad = torch.autograd.grad(loss, mu, create_graph=create_graph, retain_graph=True)[0]
-            e_x_sq_grad = torch.autograd.grad(loss, e_x_sq, create_graph=create_graph, retain_graph=True)[0]
+            e_x_sq_grad = torch.autograd.grad(loss, e_x_sq, create_graph=create_graph, retain_graph=retain_graph)[0]
         
             # manually set eta.grad to mu.grad, plus eta (which is the nat grad of the neg entropy)
             info_grad = mu_grad + eta #(commented out bc entropy is computed as a fn of mu)
@@ -492,7 +490,7 @@ class FullRank(ADVI):
 
         else:
             info_grad = torch.autograd.grad(loss, info, create_graph=create_graph, retain_graph=True)[0]
-            chol_lambda_grad = torch.autograd.grad(loss, chol_lambda, create_graph=create_graph, retain_graph=True)[0]
+            chol_lambda_grad = torch.autograd.grad(loss, chol_lambda, create_graph=create_graph, retain_graph=retain_graph)[0]
 
         return info_grad, chol_lambda_grad
 
