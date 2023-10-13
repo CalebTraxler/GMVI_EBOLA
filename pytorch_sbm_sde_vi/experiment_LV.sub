@@ -17,4 +17,4 @@ conda activate
 
 cd ~/Projects/semi_amortized_smoothing/pytorch_sbm_sde_vi
 
-python3 experiment_LVpy
+python3 experiment_LV.py
