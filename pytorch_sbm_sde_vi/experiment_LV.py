@@ -249,7 +249,7 @@ def main(i):
         "print_every": 500,
         "save_iters": {0, 20, 100, 1000, 5000}
     }
-    init_dict = torch.load('{}/iter{}.pt'.format(progress_dir, i))
+    init_dict = torch.load('{}/iter{}.pt'.format(out_dir, i))
     q_x_init = init_dict['q_x']
     q_theta_init = init_dict['q_theta']
     out = train(model, train_args, y, y_idx, q_x_init, q_theta_init)
