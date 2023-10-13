@@ -157,6 +157,8 @@ def train(model, train_args, y, y_idx, q_x_init, q_theta_init=None):
         
         if it % print_every == 0:
             print('Iteration {} loss: {}'.format(it, losses[-1]))
+            print('Elapsed time: {}'.format(times[-1]))
+            print()
             sys.stdout.flush()
         
         if it < num_iters:
