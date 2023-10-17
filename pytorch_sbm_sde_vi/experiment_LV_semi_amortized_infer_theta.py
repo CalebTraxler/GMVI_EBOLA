@@ -375,7 +375,7 @@ def main(infer_theta_mode):
     x0_file = '{}/p_x0.pt'.format(in_dir)
 
     # Output files
-    out_dir = 'results/sim/LV_SP_dt0-2_infer_theta/infer_theta{}'.format(infer_theta_mode)
+    out_dir = 'results/sim/LV_SP_dt0-2_infer_theta/infer_theta{}_1e-3'.format(infer_theta_mode)
     out_file = '{}/out.pt'.format(out_dir)
 
     # Load input
@@ -388,7 +388,7 @@ def main(infer_theta_mode):
     model.fix_obs_scale = True
     
     # Train
-    out = train(device, y_dict_train, model, None, 1e-4, 1e-4, amort_iters, infer_iters, batch_size, num_samples,
+    out = train(device, y_dict_train, model, None, 1e-3, 1e-4, amort_iters, infer_iters, batch_size, num_samples,
                 pretrain_net=pretrain_net, seed=seed, print_every=10, infer_theta=infer_theta_mode,
                 y_dict_test=y_dict_test, nat_grad=True, progress_dir=out_dir)
 
