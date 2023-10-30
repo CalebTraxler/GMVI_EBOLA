@@ -81,28 +81,47 @@ class ADVI(nn.Module):
         return samples, log_abs_det_jacobian.reshape((batch_size, -1)).sum(-1), entropy.sum()
 
 class GaussMarkovCholesky(ADVI):
-    def __init__(self, init_loc=0, init_chol_diag=1, init_chol_off=1, transform=None,
+    def __init__(self, T, state_dim, init_loc=0, init_chol_diag=1, init_chol_off=1, transform=None,
                  net_arch=None, net_init=None, pretrain_net=None):
         # Initialize base dist eps_t
         super().__init__(transform)
         self.dist = D.normal.Normal
-        self.T, self.state_dim = init_loc.shape
+        self.T, self.state_dim = T, state_dim
         self.arg_transforms = {'chol_diag': LowerCholeskyTransform(SoftplusTransform())}
         
-        # Encoder
-        self.loc_prior = nn.Parameter(init_loc) # (T, state_dim)
-        assert torch.all(constraints.lower_cholesky.check(init_chol_diag))
-        unconstrained_chol_diag = self.arg_transforms['chol_diag'].inv(init_chol_diag)
-        self.chol_diag_prior =  nn.Parameter(unconstrained_chol_diag) # (T, state_dim, state_dim)
-        self.chol_off_prior = nn.Parameter(init_chol_off) # (T - 1, state_dim, state_dim)
+        # Encode model parameters theta
+        print(net_arch, net_init)
+        if net_arch is not None and 'net_prior' in net_arch and net_init is not None and 'net_prior' in net_init:
+            kwargs = {**net_arch['net_prior'], **net_init['net_prior']}
+            n_units = net_arch['net_prior']['n_units']
+
+            self.net_prior = MultiLayerPerceptron(**kwargs)
+            self.loc_prior = Dense(n_units, self.state_dim, **net_init['loc_prior'])
+            self.chol_diag_prior = Dense(n_units, (self.state_dim * self.state_dim), **net_init['chol_diag_prior'])
+            self.chol_off_prior = Dense(n_units, (self.state_dim * self.state_dim), **net_init['chol_off_prior'])
+        elif net_arch is not None and 'net_prior' in net_arch:
+            # Use pretrain init
+            self.net_prior = pretrain_net.net_prior
+            self.loc_prior = pretrain_net.loc_prior
+            self.chol_diag_prior = pretrain_net.chol_diag_prior
+            self.chol_off_prior = pretrain_net.chol_off_prior
+        else:
+            self.loc_prior = nn.Parameter(init_loc) # (T, state_dim)
+            assert torch.all(constraints.lower_cholesky.check(init_chol_diag))
+            unconstrained_chol_diag = self.arg_transforms['chol_diag'].inv(init_chol_diag)
+            self.chol_diag_prior =  nn.Parameter(unconstrained_chol_diag) # (T, state_dim, state_dim)
+            self.chol_off_prior = nn.Parameter(init_chol_off) # (T - 1, state_dim, state_dim)
+        
+        # Encode observations y
         if pretrain_net is not None:
-            self.network = pretrain_net.network
+            self.net_obs = pretrain_net.network
             self.loc_obs = pretrain_net.loc
             self.chol_diag_obs = pretrain_net.chol_lambda_net
         elif net_arch is not None:
-            kwargs = {**net_arch, **net_init['shared_net']}
-            n_units = net_arch['n_units']
-            self.network = MultiLayerPerceptron(**kwargs)
+            kwargs = {**net_arch['net_obs'], **net_init['net_obs']}
+            n_units_obs = net_arch['net_obs']['n_units']
+            
+            self.net_obs = MultiLayerPerceptron(**kwargs)
             self.loc_obs = Dense(n_units, self.state_dim, **net_init['loc_obs'])
             self.chol_diag_obs = Dense(n_units, (self.state_dim * self.state_dim), **net_init['chol_diag_obs'])
 
@@ -160,38 +179,66 @@ class GaussMarkovCholesky(ADVI):
 
         return unconstrained_chol_diag, chol_off
 
-    def encode(self, data, obs_idx):
-        # data.shape == (batch_size, num_obs, obs_dim)
-        # obs_idx.shape == (batch_size, num_obs)
-        batch_size, num_obs = obs_idx.shape
-        h = self.network(data) # (batch_size, num_obs, num_units)
+    def encode_lambda(self, h_theta, h_y, obs_idx):
+        # Prior contribution: Cholesky_inv(diag_x, off_x)
+        batch_size, num_obs, _ = h_y.shape
+        if h_theta is not None:
+            chol_diag_prior_out = self.chol_diag_prior(h_theta).reshape(batch_size, -1, self.state_dim, self.state_dim) # (batch_size, T, state_dim, state_dim)
+            chol_off_prior_out = self.chol_off_prior(h_theta).reshape(batch_size, -1, self.state_dim, self.state_dim)[:, :-1]   # (batch_size, T-1, state_dim, state_dim)
+        else:
+            chol_diag_prior_out = self.chol_diag_prior
+            chol_off_prior_out = self.chol_off_prior
+        lambda_diag_prior, lambda_off_prior = self.unc_to_nat(chol_diag_prior_out, chol_off_prior_out)
 
-        # Lambda = Cholesky_inv(diag_x, off_x) + Cholesky_inv(diag_y)
-        lambda_diag_prior, lambda_off_prior = self.unc_to_nat(self.chol_diag_prior, self.chol_off_prior)
-        chol_diag_obs_out = self.chol_diag_obs(h).reshape(batch_size, -1, self.state_dim, self.state_dim) # (batch_size, num_obs, state_dim, state_dim)
+        # Obs contribution: Cholesky_inv(diag_y)
+        chol_diag_obs_out = self.chol_diag_obs(h_y).reshape(batch_size, -1, self.state_dim, self.state_dim) # (batch_size, num_obs, state_dim, state_dim)
         lambda_diag_obs, _ = self.unc_to_nat(chol_diag_obs_out) # (batch_size, num_obs, state_dim, state_dim)
+        
+        # Lambda = Cholesky_inv(diag_x, off_x) + Cholesky_inv(diag_y)
         lambda_diag_post = lambda_diag_prior * torch.ones((batch_size, 1, 1, 1)) # (batch_size, T, D, D)
         lambda_off_post = lambda_off_prior * torch.ones((batch_size, 1, 1, 1))   # (batch_size, T - 1, D, D)
         row_idx = torch.arange(batch_size, dtype=torch.int).unsqueeze(-1) * torch.ones(num_obs, dtype=torch.int) # (batch_size, num_obs)
         lambda_diag_post[row_idx, obs_idx] += lambda_diag_obs
 
-        # eta = Lambda_x mu_x + Lambda_y mu_y
-        eta_prior = block_trid_matmul(lambda_diag_prior, lambda_off_prior,  self.loc_prior) # (T, D)
-        eta_post = eta_prior * torch.ones((batch_size, 1, 1)) # (batch_size, T, D)
-        loc_obs_out = self.loc_obs(h) # (batch_size, num_obs, state_dim)
+        return lambda_diag_post, lambda_off_post, (lambda_diag_prior, lambda_off_prior, lambda_diag_obs, row_idx)
+
+    def encode_eta(self, h_theta, h_y, obs_idx, lambda_diag_prior, lambda_off_prior, lambda_diag_obs, row_idx):
+        # Prior contribution: Lambda_x mu_x
+        batch_size, num_obs, _ = h_y.shape
+        if h_theta is not None:
+            loc_prior_out = self.loc_prior(h_theta)
+        else:
+            loc_prior_out = self.loc_prior
+        batched_block_trid_matmul = torch.vmap(block_trid_matmul)
+        eta_prior = batched_block_trid_matmul(lambda_diag_prior, lambda_off_prior,  loc_prior_out) # (T, D)
+        
+        # Obs contribution: Lambda_y mu_y
+        loc_obs_out = self.loc_obs(h_y) # (batch_size, num_obs, state_dim)
         eta_obs = (lambda_diag_obs @ loc_obs_out.unsqueeze(-1)).squeeze() # (batch_size, num_obs, state_dim)
+        
+        # eta = Lambda_x mu_x + Lambda_y mu_y
+        eta_post = eta_prior * torch.ones((batch_size, 1, 1)) # (batch_size, T, D)
         eta_post[row_idx, obs_idx] += eta_obs # (batch_size, num_obs, state_dim)
 
-        # Reset information (inv(covariance) * loc) parameters
-        self.info = eta_post # (batch_size, T, D)
-        self.info.retain_grad()
+        return eta_post
+
+    def encode(self, data, obs_idx, theta=None):
+        # data.shape == (batch_size, num_obs, D)
+        # obs_idx.shape == (batch_size, num_obs)
+        # theta.shape == (batch_size, T, D+2D^2)
+        if theta is not None:
+            h_theta = self.net_prior(theta)  # (batch_size, T, num_units)
+        h_y = self.net_obs(data)             # (batch_size, num_obs, num_units)
 
         # Reset precision (inv(covariance)) parameters
-        unconstrained_chol_diag_post, chol_off_post = self.nat_to_unc(lambda_diag_post, lambda_off_post)
-        self.chol_diag = unconstrained_chol_diag_post # (batch_size, T, D, D)
-        self.chol_off = chol_off_post                 # (batch_size, T - 1, D, D)
-        self.chol_diag.retain_grad()
-        self.chol_off.retain_grad()
+        lambda_diag_post, lambda_off_post, lambda_tmp = self.encode_lambda(h_theta, h_y, obs_idx)
+        self.chol_diag, self.chol_off = self.nat_to_unc(lambda_diag_post, lambda_off_post)
+        self.chol_diag.retain_grad()     # (batch_size, T, D, D)
+        self.chol_off.retain_grad()      # (batch_size, T - 1, D, D)
+
+        # Reset information (inv(covariance) * loc) parameters
+        self.info = self.encode_eta(h_theta, h_y, obs_idx, *lambda_tmp)
+        self.info.retain_grad()          # (batch_size, T, D)
 
     def nat_params(self):
         lambda_diag, lambda_off = self.unc_to_nat(self.chol_diag, self.chol_off, neg_half=True)

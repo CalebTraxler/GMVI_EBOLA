@@ -3,7 +3,6 @@ import torch
 from torch import optim
 from torch import distributions as D
 import numpy as np
-from tqdm import tqdm
 from advi_semi_amortized import GaussMarkovCholesky
 from models import LotkaVolterra
 from transform import *
@@ -49,35 +48,39 @@ def trid_to_vec(trid, state_dim):
     return diag, off
 
 def block_trid_inv(sigma_diag, sigma_off, symmetric=True):
-    T, state_dim, _ = sigma_diag.shape
-    
+    T, state_dim = sigma_diag.shape[-3:-1] # (T, D, D) vs (N, T, D, D)
+
     # Invert all submatrices along the tridiagonal (i.e. the maximal cliques)
     P_c = []
-    for diag1, diag2, off in zip(sigma_diag[:-1], sigma_diag[1:], sigma_off):
+    for i in range(T - 1):
+        diag1 = sigma_diag[..., i, :, :]
+        diag2 = sigma_diag[..., i+1, :, :]
+        off = sigma_off[..., i, :, :]
         #print(diag1.shape, diag2.shape, off.shape)
-        top = torch.cat((diag1, off.T), dim=-1)
+        top = torch.cat((diag1, off.mT), dim=-1)
         bot = torch.cat((off, diag2), dim=-1)
-        clique = torch.cat((top, bot), dim=0)
-        assert clique.shape == ((state_dim*2, state_dim*2))
+        #print(top.shape, bot.shape)
+        clique = torch.cat((top, bot), dim=-2)
         P_c.append(clique)
-    P_c = torch.stack(P_c)
+    P_c = torch.stack(P_c, dim=-3)
+    assert P_c.shape[-3:] == (T-1, state_dim*2, state_dim*2)
     P_c_inv = torch.linalg.inv(P_c)
     #print(P_c_inv)
         
     # Add to lambda_diag and lambda_off
-    lambda_diag = torch.zeros((T, state_dim, state_dim))
-    lambda_off = torch.zeros((T-1, state_dim, state_dim))
+    lambda_diag = torch.zeros_like(sigma_diag)
+    lambda_off = torch.zeros_like(sigma_off)
     for t in range(T - 1):
         #print(t)
-        lambda_diag[t] += P_c_inv[t][:state_dim, :state_dim]   # top left
-        lambda_diag[t+1] += P_c_inv[t][state_dim:, state_dim:] # bottom right
-        lambda_off[t] += P_c_inv[t][state_dim:, :state_dim]    # bottom left
+        lambda_diag[..., t, :, :] += P_c_inv[..., t, :state_dim, :state_dim]   # top left
+        lambda_diag[..., t+1, :, :] += P_c_inv[..., t, state_dim:, state_dim:] # bottom right
+        lambda_off[..., t, :, :] += P_c_inv[..., t, state_dim:, :state_dim]    # bottom left
         
     # Invert the separator sets
-    P_s_inv = torch.linalg.inv(sigma_diag[1:-1])
+    P_s_inv = torch.linalg.inv(sigma_diag[..., 1:-1, :, :])
         
     # Subtract from lambda_diag
-    lambda_diag[1:-1] -= P_s_inv
+    lambda_diag[..., 1:-1, :, :] -= P_s_inv
     
     if symmetric:
         lambda_diag = (lambda_diag + lambda_diag.mT) / 2.0
@@ -85,19 +88,29 @@ def block_trid_inv(sigma_diag, sigma_off, symmetric=True):
     return lambda_diag, lambda_off
 
 def block_chol(lambda_diag, lambda_off):
-    T = lambda_diag.shape[0]
-    chol_diag = [cholesky(lambda_diag[0])]
+    T = lambda_diag.shape[-3]
+    chol_diag = [cholesky(lambda_diag[..., 0, :, :])]
     chol_off = []
     for t in range(1, T):
-        chol_off_prev = torch.linalg.solve_triangular(chol_diag[t-1].T, lambda_off[t-1], left=False, upper=True) #lambda_off[t-1] @ torch.linalg.inv(chol_diag[-1].T)
-        chol_diag_sq = lambda_diag[t] - chol_off_prev @ chol_off_prev.T
-        chol_diag_t = cholesky((chol_diag_sq + chol_diag_sq.T)/2.0)
+        chol_off_prev = torch.linalg.solve_triangular(chol_diag[t-1].mT, lambda_off[..., t-1, :, :], left=False, upper=True) #lambda_off[t-1] @ torch.linalg.inv(chol_diag[-1].T)
+        chol_diag_sq = lambda_diag[..., t, :, :] - chol_off_prev @ chol_off_prev.mT
+        chol_diag_t = cholesky((chol_diag_sq + chol_diag_sq.mT)/2.0)
         chol_off.append(chol_off_prev)
         chol_diag.append(chol_diag_t)
-    chol_diag = torch.stack(chol_diag) # (T, state_dim, state_dim)
-    chol_off = torch.stack(chol_off)   # (T - 1, state_dim, state_dim)
+    chol_diag = torch.stack(chol_diag, dim=-3) # (T, state_dim, state_dim)
+    chol_off = torch.stack(chol_off, dim=-3)   # (T - 1, state_dim, state_dim)
     #assert torch.all(D.constraints.lower_cholesky.check(chol_diag))
     return chol_diag, chol_off
+
+# Maps Lambda (NOT -0.5 Lambda) -> unconstrained Cholesky of Lambda
+def nat_to_unc(lambda_diag, lambda_off):
+    # Calculate (constrained) chol_diag and chol_off
+    chol_diag = block_chol(lambda_diag, lambda_off)
+    
+    # Transform to unconstrained diagonal entries
+    unconstrained_chol_diag = LowerCholeskyTransform(SoftplusTransform()).inv(chol_diag)
+
+    return unconstrained_chol_diag
 
 def cholesky(x):
     x = (x + x.mT) / 2.0
@@ -108,16 +121,49 @@ def cholesky(x):
         print('Input not PD, forcing Cholesky, eigvals <= 0:', eigvals[eigvals <= 0])
         return torch.linalg.cholesky_ex(x)[0]
 
-def init_prior(model, T, dt, theta, num_samples=1000):
-    x = model.sample(num_samples, theta) # (num_samples, T, state_dim)
-    mean_prior = torch.mean(x, 0) # (T, state_dim)
-    #print('actual mean', mean_prior[:5])
-    x_dense = x.reshape((num_samples, -1))
-    cov_prior_dense = torch.tensor(np.cov(x_dense.T, ddof=0), dtype=torch.float64)
-    cov_prior_diag, cov_prior_off = trid_to_vec(cov_prior_dense, model.state_dim)
+def get_prior_features(model, theta, num_samples):
+    batch_size, param_dim = theta.shape
+    state_dim, T = model.state_dim, model.N
+    theta_tmp = (theta * torch.ones((num_samples, 1, 1))).reshape((-1, param_dim))                            # (num_samples * batch_size, param_dim)
+    x = model.sample(num_samples * batch_size, theta_tmp)[0].reshape((num_samples, batch_size, T, state_dim)) # (num_samples, batch_size, T, D)
+    
+    # Prior mean
+    prior_loc = torch.mean(x, 0)                             # (batch_size, T, D)    
+    
+    # Prior covariance of neighboring states
+    batched_cov = torch.vmap(torch.cov)                      # (*M, D, S) -> (*M, D, D)
+    x_tmp = torch.cat((x[..., :-1, :], x[..., 1:, :]), dim=-1) # (num_samples, batch_size, T-1, 2D)
+    x_tmp = x_tmp.permute((1, 2, 3, 0)).reshape((-1, 2*state_dim, num_samples)) # (batch_size * (T-1), 2D, num_samples)
+    prior_cov = batched_cov(x_tmp).reshape((batch_size, T-1, 2*state_dim, 2*state_dim)) # (batch_size, T-1, 2D, 2D)
+    cov_prior_diag = torch.cat((prior_cov[..., :state_dim, :state_dim],
+                                prior_cov[..., -1, state_dim:, state_dim:].unsqueeze(-3)), dim=-3) # (batch_size, T, D, D)
+    cov_prior_off = prior_cov[..., state_dim:, :state_dim]  # (batch_size, T-1, D, D)
+    
+    # Turn covariance -> Cholesky(Lambda)
     precision_prior_diag, precision_prior_off = block_trid_inv(cov_prior_diag, cov_prior_off)
     chol_prior_diag, chol_prior_off = block_chol(precision_prior_diag, precision_prior_off)
-    return mean_prior, chol_prior_diag, chol_prior_off
+    chol_prior_diag = LowerCholeskyTransform(SoftplusTransform()).inv(chol_prior_diag)
+    chol_prior_off = torch.cat((chol_prior_off, torch.zeros((batch_size, 1, state_dim, state_dim))), dim=-3) # (batch_size, T, D, D)
+
+    # Concatenate into feature vectors
+    features = torch.cat((prior_loc,
+                          chol_prior_diag.reshape(batch_size, T, -1),
+                          chol_prior_off.reshape(batch_size, T, -1)), dim=-1) # (batch_size, T, D+2D^2)
+    assert features.shape == (batch_size, T, state_dim + 2*state_dim**2)
+    return features
+
+def get_obs_features(y, theta):
+    batch_size, num_obs, state_dim = y.shape
+    sigma = theta[..., -1].reshape((-1, 1, 1)) * torch.ones((batch_size, num_obs, 1))  # (batch_size, num_obs, 1)
+    unc_precision = SoftplusTransform().inv(1.0 / sigma)
+    features = torch.cat((y, unc_precision), dim=-1)                # (batch_size, num_obs, num_features)
+    assert features.shape == (batch_size, num_obs, state_dim + 1)
+    return features
+
+def get_encoder_input(model, theta, y, num_samples=100):
+    prior_features = get_prior_features(model, theta, num_samples) # (batch_size, T, D+2D^2)
+    obs_features = get_obs_features(y, theta)                      # (batch_size, T, D+1)
+    return prior_features, obs_features
 
 def sample_obs_idx(model, num_samples, obs_rate, num_obs):
     dist = D.poisson.Poisson(torch.tensor(obs_rate))
@@ -129,19 +175,31 @@ def sample_obs_idx(model, num_samples, obs_rate, num_obs):
         mask = (obs_times > model.T).any(-1)
     return (obs_times // model.dt).long()
 
-def train(device, model, theta, amort_lr, infer_lr, amort_iters, infer_iters, batch_size, num_samples, p_x0, obs_scale,
+def custom_init_(tensor, vals):
+    print('custom init shapes', tensor.shape, vals.shape)
+    if tensor.shape != vals.shape:
+        tmp = torch.zeros_like(tensor)
+        a, b = vals.shape
+        tmp[:a, :b] = vals.clone()
+        tensor.data = tmp
+    else:
+        tensor.data = vals.clone()
+
+def train(device, model, amort_lr, infer_lr, amort_iters, infer_iters, batch_size, num_samples,
           net_arch=None, net_init=None, pretrain_net=None, obs_rate=5.0, num_obs=10, seed=0, print_every=10,
           y_dict_test=None, nat_grad=False, progress_dir=None):
     T, state_dim, obs_dim, dt = model.N, model.state_dim, model.obs_dim, model.dt
     torch.manual_seed(seed)
     print('seed', seed)
+    print('net_init', net_init)
+    print('device', device)
     sys.stdout.flush()
     
     # Initialize posterior q(x)
-    init_loc, init_chol_precision_diag, init_chol_precision_off = init_prior(model, T, dt, theta)
-    q_x = GaussMarkovCholesky(init_loc.clone(), init_chol_precision_diag.clone(), init_chol_precision_off.clone(),
-                              ScaledSoftplusInvTransform(loc=1.0), net_arch=net_arch, net_init=net_init,
-                              pretrain_net=copy.deepcopy(pretrain_net)).to(device)
+    pretrain_init = copy.deepcopy(pretrain_net) if pretrain_net else None
+    q_x = GaussMarkovCholesky(model.N, model.state_dim, transform=ScaledSoftplusInvTransform(loc=1.0),
+                              net_arch=net_arch, net_init=net_init,
+                              pretrain_net=pretrain_init).to(device)
     
     # Save initial state of q(x)
     q_x_init = copy.deepcopy(q_x)
@@ -149,47 +207,49 @@ def train(device, model, theta, amort_lr, infer_lr, amort_iters, infer_iters, ba
     #Record loss throughout training
     losses = []
     losses_test = []
-    mean_hist = []
     times = [0]
     t0 = time.time()
     
     # Initialize amortized optimizer
-    amort_optim = optim.Adagrad(q_x.parameters(), lr = amort_lr)
+    obs_parameters = list(q_x.net_obs.parameters()) + list(q_x.loc_obs.parameters()) + list(q_x.chol_diag_obs.parameters())
+    #amort_optim = optim.Adagrad(q_x.parameters(), lr = amort_lr)
+    amort_optim = optim.Adagrad(obs_parameters, lr = amort_lr)
     
     # Load test sequences
     if y_dict_test is not None:
         y_test, y_test_idx = y_dict_test['y'].to(device), y_dict_test['y_idx'].to(device)
         
+    # Create output dir if doesn't yet exist
     if progress_dir is not None and not os.path.exists(progress_dir):
         os.makedirs(progress_dir)
     
-    # Amortized inference loop
+    # Semi-amortized inference loop
     for it in range(amort_iters + 1): #tqdm(range(amort_iters + 1)):
         # Check test loss
         if it % print_every == 0 and y_dict_test is not None:
-            test_loss, test_loss_parts, test_loss_hist = infer(infer_lr, infer_iters, num_samples, q_x, model, y_test, y_test_idx, theta, dt, T, p_x0, nat_grad=nat_grad, seed=None)
+            test_loss, test_loss_hist = \
+                infer(infer_lr, infer_iters, num_samples, q_x, model, theta, y_test, y_test_idx,
+                      nat_grad=nat_grad, seed=None, eval_mode=True)
             losses_test.append(test_loss.item())
         
         # Generate training batch
         #if it == 0:
         obs_idx = sample_obs_idx(model, batch_size, obs_rate, num_obs)
-        x, y, y_idx = model.sample(batch_size, theta, obs_idx=obs_idx)
+        theta, x, y, y_idx = model.sample(batch_size, None, obs_idx=obs_idx)
         y = torch.stack(y)
         
         # Run inference optimization and compute loss
         amort_optim.zero_grad()
-        loss, loss_parts, loss_hist = infer(infer_lr, infer_iters, num_samples, q_x, model, y, y_idx, theta, dt, T, p_x0, nat_grad=nat_grad, seed=None)
-        if loss is None:
-            return q_x, q_x_init, losses, losses_test, times, mean_hist
-        losses.append(loss.item())
+        loss, loss_hist = infer(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx,
+                                nat_grad=nat_grad, seed=None)
+        if loss is None: return None
+        losses.append(loss_hist)
 
         if it % print_every == 0:
             print('Iteration', it)
             if y_dict_test is not None:
-                print('Test loss: {}'.format(losses_test[-1]))
-                print('Test inference loss hist:', test_loss_hist)
+                print('Test loss: {}'.format(test_loss.item()))
             print('Train loss:', loss.item())
-            print('Train loss parts:', [tmp.mean() for tmp in loss_parts])
             print('Time elapsed', times[-1])
             
             if progress_dir is not None:
@@ -197,9 +257,10 @@ def train(device, model, theta, amort_lr, infer_lr, amort_iters, infer_iters, ba
                 a, b = it - print_every + 1, it + 1
                 progress_dict = {'q_x': q_x,
                                  'losses': losses[a:b],
-                                 'losses_test': losses_test[-1],
-                                 'times': times[a:b],
-                                 'means': mean_hist[a:b]}
+                                 'times': times[a:b]}
+                if y_dict_test is not None:
+                    progress_dict['losses_test'] = losses_test[-1]
+                
                 torch.save(progress_dict, progress_file)
                 print('Saved progress to', progress_file)
 
@@ -215,51 +276,46 @@ def train(device, model, theta, amort_lr, infer_lr, amort_iters, infer_iters, ba
 
     print('\nAll finished! Now, we need to check outputs to see if things worked...')
     
-    #out = {'q_x': q_x,
-    #       'q_x_init': q_x_init,
-    #       'pretrain_net': pretrain_net,
-    #       'losses': losses,
-    #       'losses_test': losses_test,
-    #       'times': times}
-    return q_x, q_x_init, losses, losses_test, times, mean_hist
+    out = {'q_x': q_x,
+           'q_x_init': q_x_init,
+           'losses': losses,
+           'losses_test': losses_test,
+           'times': times}
 
-def infer(infer_lr, infer_iters, num_samples, q_x, model, y, y_idx, theta, dt, T, p_x0, nat_grad=False, seed=None):
-    q_x.encode(y, y_idx)
-    losses = []
+    return out
+
+def infer(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx,
+          nat_grad=False, seed=None, train_mode=True):
+    prior_features, obs_features = get_encoder_input(model, theta, y, num_samples=num_samples)
+    q_x.encode(obs_features, y_idx, theta=prior_features)
+    loss_hist = []
     
-    #Initialize inference optimizers
-    #var_params = [q_x.info, q_x.chol_diag, q_x.chol_off]
-    #infer_optim = optim.SGD(var_params, lr=infer_lr)
+    # If eval_mode is on, don't create/retain grad graph at the end of each iteration
+    # Otherwise, will cause a memory leak
+    create_graph = train_mode
+    retain_graph = train_mode
     
     # Fully-optimized inference loop
     for jt in range(infer_iters + 1):
-        #infer_optim.zero_grad()
-        loss, loss_parts, x, nat_params, mean_params = calc_elbo(num_samples, q_x, model, y, y_idx, theta, dt, T, p_x0, seed=None)
-        losses.append(loss.item())
-        if x is None:
+        loss, nat_params, mean_params = calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None)
+        loss_hist.append(loss.item())
+        if loss is None:
             return None, None
-        #loss.backward(retain_graph=True)
-        #print(q_x.info.grad, q_x.chol_diag.grad, q_x.chol_off.grad)
         
         if jt < infer_iters:
             # Take gradient step
             #torch.nn.utils.clip_grad_norm_(q_x.parameters(), 5.0)
-            #torch.nn.utils.clip_grad_norm_(q_theta.parameters(), 5.0)
-            
-            # Replace gradient w/ natural gradient
-            #if nat_grad:
-            #    q_x.update_nat_grad(nat_params, mean_params)
-                
-            #infer_optim.step()
             g = q_x.backward(loss, nat_params, mean_params, nat_grad=nat_grad)
             q_x.step(infer_lr, g)
             
-    return loss, loss_parts, losses
+    return loss, loss_hist
 
-def calc_elbo(num_samples, q_x, model, y, y_idx, theta, dt, T, p_x0, seed=None, c=1.0):
+def calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None):
     if seed is not None:
         torch.manual_seed(seed)
     batch_size = y.shape[0]
+    dt, T, p_x0 = model.dt, model.N, model.p_x0
+    min_x = model.transform[-1].loc
     
     # Sample x ~ q(x)
     nat_params, mean_params, x, log_abs_det_jac_x, entropy_x = q_x(num_samples)
@@ -268,8 +324,8 @@ def calc_elbo(num_samples, q_x, model, y, y_idx, theta, dt, T, p_x0, seed=None, 
         debug_file = '{}/debug.pt'.format(save_dir)
         torch.save((nat_params, mean_params0, mean_params1), debug_file)
         print('Debug file saved to', debug_file)
-        return [None] * 7
-    assert (x < c).sum() == 0, x[x < c]
+        return [None] * 3
+    assert (x < min_x).sum() == 0, x[x < min_x]
     assert x.shape == (num_samples, batch_size, T, model.state_dim)
     assert log_abs_det_jac_x.shape == (num_samples, batch_size) and entropy_x.shape == (batch_size, )
     
@@ -282,14 +338,9 @@ def calc_elbo(num_samples, q_x, model, y, y_idx, theta, dt, T, p_x0, seed=None, 
     assert log_p_y.shape == (num_samples, batch_size)
 
     # Compute negative ELBO loss
-    loss = - log_p_x.mean() - log_p_y.mean() - log_abs_det_jac_x.mean() - entropy_x.mean() #- \
-    loss_parts = (log_p_x.detach(), log_p_y.detach(), log_abs_det_jac_x.detach(), entropy_x.detach())
-    #print('log p(x)', loss_parts[0])
-    #print('log p(y)', loss_parts[1])
-    #print('log abs(det(jac))', loss_parts[2])
-    #print('entropy', loss_parts[3])
+    loss = - log_p_x.mean() - log_p_y.mean() - log_abs_det_jac_x.mean() - entropy_x.mean()
     
-    return loss, loss_parts, x, nat_params, mean_params
+    return loss, nat_params, mean_params
 
 def main():
     T = 30
@@ -298,52 +349,85 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = LotkaVolterra(T, dt, c).to(device)
 
-    # Model parameters
-    theta = torch.tensor([0.4, 0.0025, 0.3]).to(device)
-    obs_scale = 10.0
-    obs_rate = 3.0
-    num_obs = 8
-    loc_x0 = torch.tensor([91.0, 99.0]).to(device) # torch.tensor([71.0, 79.0])
-    cov_x0 = torch.eye(model.state_dim).to(device)
-    p_x0 = D.multivariate_normal.MultivariateNormal(loc=loc_x0, covariance_matrix=cov_x0)
-    
-    model.p_x0 = p_x0
-    model.obs_scale = obs_scale
-    model.fix_obs_scale = True
-
     # Training parameters
     seed = 100
-    amort_iters = 1000
+    amort_iters = 500 #1000
     batch_size = 100
-    infer_iters = 10
+    infer_iters = 20
     num_samples = 20
 
     # Input files
-    in_dir = 'data/sim/LV_SP_dt0-2'
-    pretrain_file = 'data/sim/LV_SP/pretrain3_16.pt'
-    test_file = '{}/y_dict_test.pt'.format(in_dir)
-
-    # Load pretrained network and test data
-    pretrain_net = torch.load(pretrain_file).to(device)
-    x_test, y_dict_test = torch.load(test_file)
+    in_dir = 'data/sim/LV_SP_dt0-2_encode_theta'
+    data_file = '{}/y_dict_test.pt'.format(in_dir)
+    p_theta_file = '{}/p_theta.pt'.format(in_dir)
+    x0_file = '{}/p_x0.pt'.format(in_dir)
 
     # Output files
-    out_dir = 'results/sim/LV_SP_dt0-2/semi_amortized_infer_iters10'
+    out_dir = 'results/sim/LV_SP_dt0-2_encode_theta/test1'
     out_file = '{}/out.pt'.format(out_dir)
-    
+
+    # Load input
+    y_dict_test = torch.load(data_file)
+    obs_rate, num_obs = y_dict_test['obs_rate'], y_dict_test['num_obs']
+    p_theta = torch.load(p_theta_file)
+    p_x0 = torch.load(x0_file)
+    model.p_theta = p_theta
+    model.p_x0 = p_x0
+    model.fix_obs_scale = True    
+
+    # Net architecture
+    net_prior_arch = {'n_layers': 3,
+                      'n_in': model.state_dim + 2*model.state_dim**2, #(y_t, )
+                      'n_units': 16,
+                      'connection_type': 'residual',
+                      'activation': 'relu',
+                      'batch_norm': False,
+                      'layer_norm': False,
+                      'weight_norm': False,
+                      'dropout': False}
+    net_obs_arch = {'n_layers': 3,
+                    'n_in': model.state_dim + 1,
+                    'n_units': 16,
+                    'connection_type': 'residual',
+                    'activation': 'relu',
+                    'batch_norm': False,
+                    'layer_norm': False,
+                    'weight_norm': False,
+                    'dropout': False}
+    net_arch = {'net_prior': net_prior_arch,
+                'net_obs': net_obs_arch}
+
+    # Net init
+    loc_vals = torch.cat((torch.eye(2), torch.zeros((2, 16-2))), dim=-1)
+    chol_diag_prior_vals = torch.cat((torch.zeros((4, 2)), torch.eye(4), torch.zeros((4, 16-4-2))), dim=-1)
+    chol_off_prior_vals = torch.cat((torch.zeros((4, 6)), torch.eye(4), torch.zeros((4, 16-4-6))), dim=-1)
+
+    # (loc, unc_chol_precision_diag, unc_chol_precision_off)
+    net_prior_init = {'weight_init': nn.init.zeros_,
+                   'bias_init': nn.init.zeros_}
+    loc_prior_init = {'weight_init': (lambda x: custom_init_(x, loc_vals)), # (I, 0), (2, 16)
+                      'bias_init': nn.init.zeros_}
+    chol_diag_prior_init = {'weight_init': (lambda x: custom_init_(x, chol_diag_prior_vals)), # (0, I), (4, 16)
+                            'bias_init': nn.init.zeros_}
+    chol_off_prior_init = {'weight_init': (lambda x: custom_init_(x, chol_off_prior_vals)), # (0, I), (4, 16)
+                           'bias_init': nn.init.zeros_}
+
+    net_obs_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.1)),
+                    'bias_init': (lambda x: nn.init.normal_(x, std=0.1))}
+    loc_obs_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.1)),
+                    'bias_init': (lambda x: nn.init.normal_(x, std=0.1))}
+    chol_diag_obs_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.001)), # custom_init_(x, chol_diag_obs_vals)
+                          'bias_init': (lambda x: nn.init.normal_(x, std=0.001))}
+
+    net_init = {'net_prior': net_prior_init, 'loc_prior': loc_prior_init, 'chol_diag_prior': chol_diag_prior_init, 'chol_off_prior': chol_off_prior_init,
+                'net_obs': net_obs_init, 'loc_obs': loc_obs_init, 'chol_diag_obs': chol_diag_obs_init}
+
     # Train
-    q_x_pretrain3_16, q_x_init_pretrain3_16, losses_pretrain3_16, losses_test_pretrain3_16, times_pretrain3_16, mean_hist3_16 = \
-        train(device, model, theta, 1e-4, 1e-3, amort_iters, infer_iters, batch_size, num_samples, p_x0, obs_scale,
-              pretrain_net=pretrain_net, obs_rate=obs_rate, num_obs=num_obs, seed=seed, print_every=10,
-              nat_grad=True, progress_dir=out_dir, y_dict_test=y_dict_test)
+    out = train(device, model, 1e-4, 1e-4, amort_iters, infer_iters, batch_size, num_samples,
+                net_arch=net_arch, net_init=net_init, obs_rate=obs_rate, num_obs=num_obs, seed=seed, print_every=1,
+                nat_grad=True, progress_dir=out_dir, y_dict_test=None)
 
     # Save output
-    out = {'q_x': q_x_pretrain3_16,
-           'q_x_init': q_x_init_pretrain3_16,
-           'losses': losses_pretrain3_16,
-           'losses_test': losses_test_pretrain3_16,
-           'times': times_pretrain3_16,
-           'means': mean_hist3_16}
     torch.save(out, out_file)
     print('Output saved to', out_file)
 
