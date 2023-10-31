@@ -50,7 +50,7 @@ class Model(nn.Module):
         beta = self.beta(x[..., :-1, :], theta)
         loc = x[..., :-1, :] + alpha * self.dt
         cov = beta * self.dt #+ torch.eye(self.state_dim) * 1e-4
-        x_base = D.multivariate_normal.MultivariateNormal(loc=loc, covariance_matrix=cov)        
+        x_base = D.multivariate_normal.MultivariateNormal(loc=loc, covariance_matrix=cov)
         x_dist = D.transformed_distribution.TransformedDistribution(x_base, self.transform)
 
         # Compute log p(x|theta) = log p(x_1:T|x0, theta) + log p(x0|theta)
@@ -60,6 +60,23 @@ class Model(nn.Module):
         #ll_t = torch.cat((ll0.unsqueeze(-1), ll), dim=-1) # (num_samples, T)
 
         return ll.sum(-1) + ll0 #, ll_t
+
+    def sde_dist(self, x, theta):
+        # x.shape == (batch_size, T, state_dim), theta.shape == (num_params, )
+        alpha = self.alpha(x[..., :-1, :], theta)
+        loc_x1 = x[..., :-1, :] + alpha * self.dt
+        loc_x0 = self.p_x0.loc * torch.ones((loc_x1.shape[0], 1, 1))
+        loc = torch.cat((loc_x0, loc_x1), dim=1)
+
+        beta = self.beta(x[..., :-1, :], theta)
+        cov_x1 = beta * self.dt
+        cov_x0 = self.p_x0.covariance_matrix * torch.ones((cov_x1.shape[0], 1, 1, 1))
+        cov = torch.cat((cov_x0, cov_x1), dim=1) #+ torch.eye(self.state_dim) * 1e-4
+        
+        x_base = D.multivariate_normal.MultivariateNormal(loc=loc, covariance_matrix=cov)
+        x_dist = D.transformed_distribution.TransformedDistribution(x_base, self.transform)
+
+        return x_dist
 
     def obs_log_prob(self, x, theta):
         return self.p_y.log_prob(x[:, self.obs_idx, :]).sum(-1)
@@ -116,8 +133,10 @@ class Model(nn.Module):
         else:
             self.fix_obs_scale = fix_obs_scale
 
+        out = []
         if theta is None:
-            theta = self.p_theta.sample()
+            theta = self.p_theta.sample((num_samples, ))
+            out.append(theta)
 
         # Generate latent states
         x = torch.zeros((num_samples, self.N, self.state_dim))
@@ -131,6 +150,7 @@ class Model(nn.Module):
             x_dist = D.transformed_distribution.TransformedDistribution(x_base, self.transform)
             x_prev = x_dist.sample()
             x[:, t, :] = x_prev
+        out.append(x)
 
         # Generate observations
         if obs_rate is not None:
@@ -154,9 +174,10 @@ class Model(nn.Module):
             y = []
             for i, y_idx in enumerate(obs_idx):
                 loc = x[i, y_idx, :]
-                scale = theta_obs if self.fix_obs_scale else loc * theta_obs
+                sigma_y = theta_obs[i] if theta_obs.ndim > 0 else theta_obs
+                scale = sigma_y if self.fix_obs_scale else loc * sigma_y
                 p_y = D.normal.Normal(loc=loc, scale=scale)
                 y.append(p_y.sample()) # (num_obs, obs_dim)
-            return x, y, obs_idx
-        else:
-            return x  # (num_samples, T, state_dim)
+            out.extend([y, obs_idx])
+        
+        return out  # (num_samples, T, state_dim)

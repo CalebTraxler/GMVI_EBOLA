@@ -12,7 +12,7 @@ class LotkaVolterra(Model):
         # sde_log_prob: x.shape == (batch_size, T - 1, state_dim)
         # sample: x.shape == (batch_size, state_dim)
         u, v = x.split(1, dim=-1) # (batch_size, T, 1) or (batch_size, 1)
-        if x.ndim == 3 and theta.ndim == 2:
+        if x.ndim >= 3 and theta.ndim == 2:
             theta1, theta2, theta3 = [tmp.unsqueeze(1) for tmp in theta[..., :3].split(1, dim=-1)] # (batch_size, 1, 1)
         else:
             theta1, theta2, theta3 = theta[..., :3].split(1, dim=-1) # (batch_size, 1) or (1, )
@@ -44,12 +44,13 @@ class LotkaVolterra(Model):
             loc = x[..., y_idx, :]
         
         # Obtain scale parameter
-        theta_obs = theta[..., -1] # (batch_size, 1, 1) or (1, 1)
-        if loc.ndim > theta_obs.ndim > 0:
-            shape = list(theta_obs.shape) + [1] * (loc.ndim - theta_obs.ndim)
-            theta_obs = theta_obs.reshape(shape)
+        theta_obs = theta[..., -1].reshape(-1, 1, 1) # (batch_size, 1, 1) or (1, 1)
+        #if loc.ndim > theta_obs.ndim > 0:
+        #    shape = list(theta_obs.shape) + [1] * (loc.ndim - theta_obs.ndim)
+        #    theta_obs = theta_obs.reshape(shape)
         obs_scale = theta_obs if self.fix_obs_scale else loc * theta_obs
         
+        #print(loc.shape, obs_scale.shape, y.shape)
         log_p_y_t = D.normal.Normal(loc=loc, scale=obs_scale).log_prob(y).sum((-1))
         return log_p_y_t.sum(-1) #, log_p_y_t
 

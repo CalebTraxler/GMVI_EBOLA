@@ -3,15 +3,18 @@ from torch import nn
 import numpy as np
 
 class Dense(nn.Module):
-    def __init__(self, n_in, n_out, activation=None, batch_norm=False, weight_norm=False, dropout=False,
+    def __init__(self, n_in, n_out, activation=None, batch_norm=False, layer_norm=False, weight_norm=False, dropout=False,
                  weight_init=nn.init.eye_, bias_init=nn.init.zeros_, val_init=None):
         super().__init__()
         self.linear = nn.Linear(n_in, n_out)
         self.bn = None
+        self.ln = None
         self.dropout = None
 
         if batch_norm:
             self.bn = nn.BatchNorm1d(n_out, momentum=0.99)
+        if layer_norm:
+            self.ln = nn.InstanceNorm1d(n_out)
         if weight_norm:
             raise NotImplementedError
 
@@ -32,8 +35,11 @@ class Dense(nn.Module):
         weight_init(self.linear.weight)
         bias_init(self.linear.bias)
         if batch_norm:
-            nn.init.ones_(self.bn.weight)
+            nn.init.normal_(self.bn.weight)
             nn.init.zeros_(self.bn.bias)
+        #if layer_norm:
+        #    nn.init.normal_(self.ln.weight)
+        #    nn.init.zeros_(self.ln.bias)
 
         #nn.init.xavier_uniform_(self.linear.weight) # uniform
         #nn.init.constant_(self.linear.bias, 0.)     # uniform
@@ -44,9 +50,10 @@ class Dense(nn.Module):
     def forward(self, x): # x.shape == (*, n_in)
         x = self.linear(x)
         if self.bn:
-            #print(x.mean(0), x.std(0))
-            x = self.bn(x)
-            #print(x)
+            x = self.bn(x.permute(0, 2, 1)).permute(0, 2, 1)
+        if self.ln:
+            #x = self.ln(x)
+            x = self.ln(x.permute(0, 2, 1)).permute(0, 2, 1)
         if self.activation:
             x = self.activation(x)
         if self.dropout:
@@ -54,7 +61,7 @@ class Dense(nn.Module):
         return x
 
 class Conv(nn.Module):
-    def __init__(self, n_in, n_out, filter_size, activation=None, batch_norm=False, weight_norm=False, dropout=False):
+    def __init__(self, n_in, n_out, filter_size, activation=None, batch_norm=False, layer_norm=False, weight_norm=False, dropout=False):
         super().__init__()
         self.conv = nn.Conv1d(n_in, n_out, filter_size, stride=1, padding=int(np.floor((filter_size - 1)/2)))
         self.bn = None
@@ -62,6 +69,8 @@ class Conv(nn.Module):
 
         if batch_norm:
             self.bn = nn.BatchNorm1d(n_out)
+        if layer_norm:
+            self.ln = nn.LayerNorm(n_out)
         if weight_norm:
             raise NotImplementedError
 
@@ -84,6 +93,9 @@ class Conv(nn.Module):
         if batch_norm:
             nn.init.constant_(self.bn.weight, 1.)
             nn.init.constant_(self.bn.bias, 0.)
+        if layer_norm:
+            nn.init.constant_(self.ln.weight, 1.)
+            nn.init.constant_(self.ln.bias, 0.)
 
     def forward(self, x):
         x = self.conv(x)
@@ -97,13 +109,13 @@ class Conv(nn.Module):
 
 class MultiLayerPerceptron(nn.Module):
     def __init__(self, n_layers, n_in, n_units, connection_type='sequential', activation='elu',
-                 batch_norm=True, weight_norm=False, dropout=False, weight_init=nn.init.uniform_, bias_init=nn.init.uniform_):
+                 batch_norm=False, layer_norm=False, weight_norm=False, dropout=False, weight_init=nn.init.uniform_, bias_init=nn.init.uniform_):
         super().__init__()
         self.layers = nn.ModuleList([])
         self.connection_type = connection_type
 
         for i in range(n_layers):
-            layer = Dense(n_in, n_units, activation=activation, batch_norm=batch_norm, weight_norm=weight_norm, dropout=dropout,
+            layer = Dense(n_in, n_units, activation=activation, batch_norm=batch_norm, layer_norm=layer_norm, weight_norm=weight_norm, dropout=dropout,
                           weight_init=weight_init, bias_init=bias_init)
             self.layers.append(layer)
 
@@ -111,7 +123,7 @@ class MultiLayerPerceptron(nn.Module):
                 n_in = n_units
             elif connection_type == 'residual':
                 if i == 0:
-                    self.initial_skip = Dense(n_in, n_units, batch_norm=batch_norm, weight_norm=weight_norm)
+                    self.initial_skip = Dense(n_in, n_units) # batch_norm=batch_norm, layer_norm=layer_norm, weight_norm=weight_norm
                 n_in = n_units
             else:
                 raise NotImplementedError
@@ -133,7 +145,7 @@ class MultiLayerPerceptron(nn.Module):
 
 class MultiLayerConv(nn.Module):
     def __init__(self, n_layers, n_in, n_units, filter_size, connection_type='sequential', activation='elu',
-                 batch_norm=True, weight_norm=False, dropout=False):
+                 batch_norm=False, layer_norm=False, weight_norm=False, dropout=False):
         super().__init__()
         assert connection_type == 'sequential', "Only 'sequential' connection type is currently supported"
 
@@ -141,7 +153,7 @@ class MultiLayerConv(nn.Module):
         self.connection_type = connection_type
 
         for _ in range(n_layers):
-            layer = Conv(n_in, n_units, filter_size, activation=activation, batch_norm=batch_norm, weight_norm=weight_norm, dropout=dropout)
+            layer = Conv(n_in, n_units, filter_size, activation=activation, batch_norm=batch_norm, layer_norm=layer_norm, weight_norm=weight_norm, dropout=dropout)
             self.layers.append(layer)
 
             if connection_type == 'sequential':
@@ -161,9 +173,9 @@ class MultiLayerConv(nn.Module):
 class Encoder(nn.Module):
     def __init__(self, n_layers, n_dynamic_features, n_units, state_dim, posterior,
                  features=None, tau=0, filter_size=3, network_type='MultiLayerPerceptron',
-                 connection_type='sequential', activation='elu', batch_norm=True, weight_norm=False, dropout=False):
+                 connection_type='sequential', activation='elu', batch_norm=False, layer_norm=False, weight_norm=False, dropout=False):
         super().__init__()
-        print(network_type, tau, filter_size, connection_type, activation, batch_norm, weight_norm, dropout)
+        print(network_type, tau, filter_size, connection_type, activation, batch_norm, layer_norm, weight_norm, dropout)
         self.tau = tau
         self.features = features # (T, n_static_features) or None
         n_static_features = self.features.shape[-1] if self.features is not None else 0
@@ -171,12 +183,12 @@ class Encoder(nn.Module):
         print(n_in, n_static_features, n_dynamic_features)
 
         if network_type == 'MultiLayerPerceptron':
-            self.network = MultiLayerPerceptron(n_layers, n_in, n_units, connection_type=connection_type, activation=activation, batch_norm=batch_norm, weight_norm=weight_norm, dropout=dropout)
+            self.network = MultiLayerPerceptron(n_layers, n_in, n_units, connection_type=connection_type, activation=activation, batch_norm=batch_norm, layer_norm=layer_norm, weight_norm=weight_norm, dropout=dropout)
             self.out_loc = Dense(n_units, state_dim)
             self.out_scale = Dense(n_units, state_dim * state_dim)
             self.out_dynamics = Dense(n_units, state_dim * state_dim)
         elif network_type == 'MultiLayerConv':
-            self.network = MultiLayerConv(n_layers, n_in, n_units, filter_size, connection_type=connection_type, activation=activation, batch_norm=batch_norm, weight_norm=weight_norm, dropout=dropout)
+            self.network = MultiLayerConv(n_layers, n_in, n_units, filter_size, connection_type=connection_type, activation=activation, batch_norm=batch_norm, layer_norm=layer_norm, weight_norm=weight_norm, dropout=dropout)
             self.out_loc = Conv(n_units, state_dim, filter_size)
             self.out_scale = Conv(n_units, state_dim * state_dim, filter_size)
             self.out_dynamics = Conv(n_units, state_dim * state_dim, filter_size)
