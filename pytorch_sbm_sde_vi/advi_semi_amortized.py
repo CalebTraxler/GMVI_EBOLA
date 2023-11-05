@@ -82,48 +82,47 @@ class ADVI(nn.Module):
 
 class GaussMarkovCholesky(ADVI):
     def __init__(self, T, state_dim, init_loc=0, init_chol_diag=1, init_chol_off=1, transform=None,
-                 net_arch=None, net_init=None, pretrain_net=None):
+                 net_arch=None, net_init=None):
         # Initialize base dist eps_t
         super().__init__(transform)
         self.dist = D.normal.Normal
         self.T, self.state_dim = T, state_dim
         self.arg_transforms = {'chol_diag': LowerCholeskyTransform(SoftplusTransform())}
-        
-        # Encode model parameters theta
         print(net_arch, net_init)
-        if net_arch is not None and 'net_prior' in net_arch and net_init is not None and 'net_prior' in net_init:
-            kwargs = {**net_arch['net_prior'], **net_init['net_prior']}
-            n_units = net_arch['net_prior']['n_units']
 
-            self.net_prior = MultiLayerPerceptron(**kwargs)
-            self.loc_prior = Dense(n_units, self.state_dim, **net_init['loc_prior'])
-            self.chol_diag_prior = Dense(n_units, (self.state_dim * self.state_dim), **net_init['chol_diag_prior'])
-            self.chol_off_prior = Dense(n_units, (self.state_dim * self.state_dim), **net_init['chol_off_prior'])
-        elif net_arch is not None and 'net_prior' in net_arch:
-            # Use pretrain init
-            self.net_prior = pretrain_net.net_prior
-            self.loc_prior = pretrain_net.loc_prior
-            self.chol_diag_prior = pretrain_net.chol_diag_prior
-            self.chol_off_prior = pretrain_net.chol_off_prior
+        # Encode model parameters theta
+        if 'net_init' in net_init['net_prior']:
+            self.net_prior = net_init['net_prior']['net_init']
         else:
-            self.loc_prior = nn.Parameter(init_loc) # (T, state_dim)
-            assert torch.all(constraints.lower_cholesky.check(init_chol_diag))
-            unconstrained_chol_diag = self.arg_transforms['chol_diag'].inv(init_chol_diag)
-            self.chol_diag_prior =  nn.Parameter(unconstrained_chol_diag) # (T, state_dim, state_dim)
-            self.chol_off_prior = nn.Parameter(init_chol_off) # (T - 1, state_dim, state_dim)
+            kwargs = {**net_arch['net_prior'], **net_init['net_prior']}
+            self.net_prior = MultiLayerPerceptron(**kwargs)
+        if 'net_init' in net_init['loc_prior']:
+            self.loc_prior = net_init['loc_prior']['net_init']
+        else:
+            self.loc_prior = Dense(net_arch['net_prior']['n_units'], self.state_dim, **net_init['loc_prior'])
+        if 'net_init' in net_init['chol_diag_prior']:
+            self.chol_diag_prior = net_init['chol_diag_prior']['net_init']
+        else:
+            self.chol_diag_prior = Dense(net_arch['net_prior']['n_units'], (self.state_dim * self.state_dim), **net_init['chol_diag_prior'])
+        if 'net_init' in net_init['chol_off_prior']:
+            self.chol_off_prior = net_init['chol_off_prior']['net_init']
+        else:
+            self.chol_off_prior = Dense(net_arch['net_prior']['n_units'], (self.state_dim * self.state_dim), **net_init['chol_off_prior'])
         
         # Encode observations y
-        if pretrain_net is not None:
-            self.net_obs = pretrain_net.network
-            self.loc_obs = pretrain_net.loc
-            self.chol_diag_obs = pretrain_net.chol_lambda_net
-        elif net_arch is not None:
+        if 'net_init' in net_init['net_obs']:
+            self.net_obs = net_init['net_obs']['net_init']
+        else:
             kwargs = {**net_arch['net_obs'], **net_init['net_obs']}
-            n_units_obs = net_arch['net_obs']['n_units']
-            
             self.net_obs = MultiLayerPerceptron(**kwargs)
-            self.loc_obs = Dense(n_units, self.state_dim, **net_init['loc_obs'])
-            self.chol_diag_obs = Dense(n_units, (self.state_dim * self.state_dim), **net_init['chol_diag_obs'])
+        if 'net_init' in net_init['loc_obs']:
+            self.loc_obs = net_init['loc_obs']['net_init']
+        else:
+            self.loc_obs = Dense(net_arch['net_obs']['n_units'], self.state_dim, **net_init['loc_obs'])
+        if 'net_init' in net_init['chol_diag_obs']:
+            self.chol_diag_obs = net_init['chol_diag_obs']['net_init']
+        else:
+            self.chol_diag_obs = Dense(net_arch['net_obs']['n_units'], (self.state_dim * self.state_dim), **net_init['chol_diag_obs'])
 
         # Fully optimized variational parameters
         self.info = None
