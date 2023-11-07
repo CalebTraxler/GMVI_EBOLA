@@ -212,7 +212,7 @@ def infer(pretrain_net, model, theta, y, y_idx, batch_size, num_prior_samples):
 
 def pretrain(model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num_obs,
              num_prior_samples=500, print_every=None, seed=0, network=MultivariateGaussianNetwork,
-             y_test=None, y_test_idx=None, theta_test=None):
+             y_test=None, y_test_idx=None, theta_test=None, progress_dir=None):
     torch.manual_seed(seed)
 
     # Init network
@@ -267,6 +267,18 @@ def pretrain(model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num
             else:
                 print('Iteration {} loss: {}'.format(i, loss.item()))
             print('Cov', cov_hist[-1].mean((0, 1)))
+
+            if progress_dir is not None:
+                progress_file = '{}/iter{}.pt'.format(progress_dir, i)
+                a, b = i - print_every + 1, i + 1
+                progress_dict = {'net': pretrain_net,
+                                 'losses': losses[a:b]}
+                if y_test is not None:
+                    progress_dict['losses_test'] = losses_test[a:b] #-1
+                
+                torch.save(progress_dict, progress_file)
+                print('Saved progress to', progress_file)
+
             print()
             sys.stdout.flush()
         
@@ -292,6 +304,14 @@ def main():
     p_theta_file = '{}/p_theta.pt'.format(in_dir)
     x0_file = '{}/p_x0.pt'.format(in_dir)
     init_file = '{}/pretrain_obs.pt'.format(in_dir)
+
+    # Output files
+    out_dir = 'results/sim/LV_SP_dt0-2_encode_theta/pretrain'
+    out_file = '{}/out.pt'.format(out_dir)
+
+    # Create output dir if doesn't yet exist
+    if not os.path.exists(out_dir):
+        os.makedirs(out_dir)
     
     # Model parameters
     #x0 = torch.tensor([91.0, 99.0])
@@ -333,7 +353,7 @@ def main():
                 'net_obs': net_obs_arch}
     
     # Prior network init
-    diag_rnd = torch.eye(2) * torch.normal(torch.ones(2) * -1, 1)
+    diag_rnd = torch.eye(2) * torch.normal(torch.ones(2) * -3, 1)
     off_rnd = (1 - torch.eye(2)) * torch.normal(torch.zeros(2), 0.001)
     chol_diag_bias_init = (diag_rnd + off_rnd).reshape(-1)
 
@@ -361,13 +381,12 @@ def main():
     
     seed = 100 # 200, 300
     pretrain_lr = 1e-2
-    pretrain_iters = 1000
+    pretrain_iters = 3#1000
     batch_size = 100
-    print_every = pretrain_iters//10
+    print_every = 1#pretrain_iters//10
     
     out = pretrain(model, pretrain_lr, pretrain_iters, batch_size, net_arch, net_init, obs_rate, num_obs,
-                   print_every=print_every, seed=seed, y_test=None, network=MultivariateGaussianNetwork)
-    out_file = '{}/pretrain.pt'.format(in_dir)
+                   print_every=print_every, seed=seed, y_test=None, network=MultivariateGaussianNetwork, progress_dir=out_dir)
     torch.save(out, out_file)
 
 if __name__ == "__main__":
