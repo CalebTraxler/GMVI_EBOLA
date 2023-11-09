@@ -224,14 +224,14 @@ def pretrain(model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num
                     {'params': pretrain_net.net_obs.parameters()}, #, 'lr': lr*0.1
                     {'params': pretrain_net.loc_prior.parameters()},
                     {'params': pretrain_net.loc_obs.parameters()}, # , 'lr': lr*0.1
-                    {'params': pretrain_net.chol_lambda_prior_net.parameters(), 'lr': lr*0.1},
-                    {'params': pretrain_net.chol_lambda_prior_vals, 'lr': lr},
-                    {'params': pretrain_net.chol_lambda_obs.parameters(), 'lr': lr*0.1}]
+                    {'params': pretrain_net.chol_lambda_prior_net.parameters()}, #, 'lr': lr*0.1
+                    {'params': pretrain_net.chol_lambda_prior_vals, 'lr': 100*lr},
+                    {'params': pretrain_net.chol_lambda_obs.parameters()}] #, 'lr': lr*0.1
     #param_groups = [{'params': pretrain_net.net_prior.parameters()},
     #                {'params': pretrain_net.loc_prior.parameters()},
     #                {'params': pretrain_net.chol_lambda_prior.parameters(), 'lr': lr*0.1}]
-    optimizer = optim.Adagrad(pretrain_net.parameters(), lr = lr)
-    scheduler = optim.lr_scheduler.MultiStepLR(optimizer, milestones=[500], gamma=0.1)
+    optimizer = optim.Adagrad(param_groups, lr = lr)
+    scheduler = optim.lr_scheduler.MultiStepLR(optimizer, milestones=[100, 500], gamma=0.1)
     #scheduler = optim.lr_scheduler.StepLR(optimizer, step_size=100, gamma=0.1)
         
     losses = []
@@ -355,8 +355,9 @@ def main():
                 'net_obs': net_obs_arch}
     
     # Prior network init
-    diag_rnd = torch.normal(torch.ones(K, model.state_dim) * -3, 1).diag_embed()
-    off_rnd = torch.normal(torch.zeros(K, 1), 0.001).diag_embed(-1)
+    diag_rnd = torch.normal(torch.ones(1, model.state_dim) * torch.linspace(-10, 0, K).unsqueeze(-1), 1).diag_embed()
+    #off_rnd = torch.normal(torch.linspace(-1, 1, K).unsqueeze(-1), 1).diag_embed(-1)
+    off_rnd = torch.normal(torch.zeros((K, 1)), 1).diag_embed(-1)
     chol_diag_vals_init = diag_rnd + off_rnd # (K, D, D)
 
     net_prior_init = {'weight_init': nn.init.normal_, #(lambda x: nn.init.normal_(x, std=0.1)),
@@ -386,7 +387,7 @@ def main():
                 'net_obs': net_obs_init, 'loc_obs': loc_obs_init, 'chol_diag_obs': chol_diag_obs_init}
     
     seed = 100 # 200, 300
-    pretrain_lr = 1e-2
+    pretrain_lr = 0.1 #1e-2
     pretrain_iters = 1000
     batch_size = 100
     print_every = pretrain_iters//10
