@@ -26,6 +26,8 @@ class Dense(nn.Module):
             self.activation = nn.ELU()
         elif activation == 'softplus':
             self.activation = nn.Softplus()
+        elif activation == 'softmax':
+            self.activation = nn.Softmax(dim=-1)
         else:
             raise NotImplementedError
 

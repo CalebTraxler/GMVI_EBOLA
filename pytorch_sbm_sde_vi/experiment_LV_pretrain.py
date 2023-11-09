@@ -224,12 +224,13 @@ def pretrain(model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num
                     {'params': pretrain_net.net_obs.parameters()}, #, 'lr': lr*0.1
                     {'params': pretrain_net.loc_prior.parameters()},
                     {'params': pretrain_net.loc_obs.parameters()}, # , 'lr': lr*0.1
-                    {'params': pretrain_net.chol_lambda_prior.parameters(), 'lr': lr*0.1},
+                    {'params': pretrain_net.chol_lambda_prior_net.parameters(), 'lr': lr*0.1},
+                    {'params': pretrain_net.chol_lambda_prior_vals, 'lr': lr},
                     {'params': pretrain_net.chol_lambda_obs.parameters(), 'lr': lr*0.1}]
     #param_groups = [{'params': pretrain_net.net_prior.parameters()},
     #                {'params': pretrain_net.loc_prior.parameters()},
     #                {'params': pretrain_net.chol_lambda_prior.parameters(), 'lr': lr*0.1}]
-    optimizer = optim.Adagrad(param_groups, lr = lr)
+    optimizer = optim.Adagrad(pretrain_net.parameters(), lr = lr)
     scheduler = optim.lr_scheduler.MultiStepLR(optimizer, milestones=[500], gamma=0.1)
     #scheduler = optim.lr_scheduler.StepLR(optimizer, step_size=100, gamma=0.1)
         
@@ -297,6 +298,7 @@ def main():
     model = LotkaVolterra(T, dt)
     obs_rate = 3.0
     num_obs = 8
+    K = 16
 
     # Input files
     in_dir = 'data/sim/LV_SP_dt0-2_encode_theta'
@@ -353,16 +355,20 @@ def main():
                 'net_obs': net_obs_arch}
     
     # Prior network init
-    diag_rnd = torch.eye(2) * torch.normal(torch.ones(2) * -3, 1)
-    off_rnd = (1 - torch.eye(2)) * torch.normal(torch.zeros(2), 0.001)
-    chol_diag_bias_init = (diag_rnd + off_rnd).reshape(-1)
+    diag_rnd = torch.normal(torch.ones(K, model.state_dim) * -3, 1).diag_embed()
+    off_rnd = torch.normal(torch.zeros(K, 1), 0.001).diag_embed(-1)
+    chol_diag_vals_init = diag_rnd + off_rnd # (K, D, D)
 
     net_prior_init = {'weight_init': nn.init.normal_, #(lambda x: nn.init.normal_(x, std=0.1)),
                       'bias_init': nn.init.normal_} #(lambda x: nn.init.normal_(x, std=0.1))}
     loc_prior_init = {'weight_init': nn.init.normal_, #(lambda x: nn.init.normal_(x, std=0.1)),
                       'bias_init': nn.init.normal_} #(lambda x: nn.init.normal_(x, std=0.1))}
-    chol_diag_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.001)), # custom_init_(x, chol_diag_prior_vals)
-                            'bias_init': (lambda x: custom_init_(x, chol_diag_bias_init))}
+    chol_diag_prior_init = {'weight_init': nn.init.normal_, #(lambda x: nn.init.normal_(x, std=0.1)),
+                            'bias_init': nn.init.normal_}
+    chol_diag_prior_vals_init = {'val_init': chol_diag_vals_init,
+                                 'K': K}
+    #chol_diag_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.001)), #(lambda x: nn.init.normal_(x, std=0.001)),
+    #                        'bias_init': (lambda x: nn.init.normal_(x, mean=-3))} #(lambda x: nn.init.normal_(x, mean=-3.0))}
     
     # Obs network init (pretrained)
     net_obs_init = {'net_init': pretrain_obs.network}
@@ -376,17 +382,17 @@ def main():
     #chol_diag_obs_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.001)), # custom_init_(x, chol_diag_prior_vals)
     #                        'bias_init': (lambda x: custom_init_(x, chol_diag_bias_init))}
     
-    net_init = {'net_prior': net_prior_init, 'loc_prior': loc_prior_init, 'chol_diag_prior': chol_diag_prior_init,
+    net_init = {'net_prior': net_prior_init, 'loc_prior': loc_prior_init, 'chol_diag_prior': chol_diag_prior_init, 'chol_diag_prior_vals': chol_diag_prior_vals_init,
                 'net_obs': net_obs_init, 'loc_obs': loc_obs_init, 'chol_diag_obs': chol_diag_obs_init}
     
     seed = 100 # 200, 300
     pretrain_lr = 1e-2
-    pretrain_iters = 3#1000
+    pretrain_iters = 1000
     batch_size = 100
-    print_every = 1#pretrain_iters//10
+    print_every = pretrain_iters//10
     
     out = pretrain(model, pretrain_lr, pretrain_iters, batch_size, net_arch, net_init, obs_rate, num_obs,
-                   print_every=print_every, seed=seed, y_test=None, network=MultivariateGaussianNetwork, progress_dir=out_dir)
+                   print_every=print_every, seed=seed, y_test=None, network=MultivariateGaussianNetworkLC, progress_dir=out_dir)
     torch.save(out, out_file)
 
 if __name__ == "__main__":

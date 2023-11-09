@@ -234,6 +234,182 @@ class MultivariateGaussianNetwork(Network):
 
         return loc_post, loc_prior_out, loc_obs_out
 
+class MultivariateGaussianNetworkLC(Network):
+    def __init__(self, model, net_arch, net_init, fix_obs_scale=True, transform=None):
+        super().__init__(model, net_arch, net_init, fix_obs_scale=fix_obs_scale, transform=transform)
+        self.arg_transforms = {'chol_diag': LowerCholeskyTransform(SoftplusTransform())}
+        
+        # Initialize precision (inv(covariance)) parameters
+        if 'net_init' in net_init['chol_diag_obs']:
+            self.chol_lambda_obs = net_init['chol_diag_obs']['net_init']
+        else:
+            self.chol_lambda_obs = Dense(net_arch['net_obs']['n_units'], (self.state_dim * self.state_dim), **net_init['chol_diag_obs'])
+        self.chol_lambda_prior_net = Dense(net_arch['net_prior']['n_units'], net_init['chol_diag_prior_vals']['K'], 'softmax', **net_init['chol_diag_prior'])
+        self.chol_lambda_prior_vals = nn.Parameter(net_init['chol_diag_prior_vals']['val_init']) # (K, D, D)
+
+    def init_prior_dist(self, x):
+        self.prior_loc = torch.mean(x, 0) # (state_dim, )
+        self.prior_cov = torch.tensor(np.cov(x.T, ddof=0), dtype=torch.float64) # (state_dim, state_dim)
+        print(self.prior_loc.shape, self.prior_cov.shape) 
+
+    def unc_to_nat(self, unconstrained_chol_diag):
+        # Enforce positivity for diagonal entries (i.e. lower Cholesky)
+        chol_diag = self.arg_transforms['chol_diag'](unconstrained_chol_diag)
+        #print('chol_diag', chol_diag)
+
+        # Calculate Lambda
+        lambda_diag = torch.matmul(chol_diag, chol_diag.mT)
+        #print('lambda_diag', lambda_diag)
+
+        return lambda_diag
+
+    def weighted_sum(self, weights, vals):
+        # Take weighted sum (B, T, K), (K, D, D)
+        w = weights.unsqueeze(-1).unsqueeze(-1)  # (B, T, K, 1, 1)
+        v = vals.unsqueeze(0).unsqueeze(0)       # (1, 1, K, D, D)
+        out = (w * v).sum(-3)                    # (B, T, D, D)
+        #print('lambda_diag', lambda_diag)
+
+        return out
+
+    def nat_to_unc(self, precision):
+        chol_lambda = torch.linalg.cholesky(precision)
+        return self.arg_transforms['chol_diag'].inv(chol_lambda)
+
+    def precision(self, h_theta, h_y, obs_idx):
+        # Lambda = Cholesky_inv(diag_y)
+        B, T, _ = h_theta.shape
+        B, num_obs, _ = h_y.shape
+
+        # Lambda_x
+        lambda_prior_probs = self.chol_lambda_prior_net(h_theta).reshape(B, T, -1) # (batch_size, T, K)
+        lambda_prior_vals = self.unc_to_nat(self.chol_lambda_prior_vals)
+        lambda_prior = self.weighted_sum(lambda_prior_probs, lambda_prior_vals)
+        
+        # Lambda_y
+        chol_lambda_obs_out = self.chol_lambda_obs(h_y).reshape(B, -1, self.state_dim, self.state_dim)         # (batch_size, num_obs, state_dim, state_dim)
+        #print(chol_lambda_prior_out.mean(), chol_lambda_obs_out.mean())
+        lambda_obs = self.unc_to_nat(chol_lambda_obs_out)
+        #lambda_post = lambda_prior + lambda_obs
+        #print(lambda_prior.shape, lambda_obs.shape)
+        #print(lambda_prior.mean((0, 1)), torch.linalg.inv(lambda_prior).mean((0, 1)))
+        #print(lambda_obs.mean((0, 1)), torch.linalg.inv(lambda_obs).mean((0, 1)))
+        
+        # Lambda = Lambda_x + Lambda_y
+        lambda_post = lambda_prior * torch.ones([]) # (batch_size, T, D, D)
+        row_idx = torch.arange(B, dtype=torch.int).unsqueeze(-1) * torch.ones(num_obs, dtype=torch.int) # (batch_size, num_obs)
+        lambda_post[row_idx, obs_idx] += lambda_obs
+        #assert torch.allclose(chol_lambda_prior_out1, chol_lambda_prior_out)
+        
+        # Verify positive definite
+        if not torch.all(constraints.positive_definite.check(lambda_post)):
+            eigvals = torch.linalg.eigh(lambda_post)[0]
+            print('Sigma not PD, eigvals <= 0:', eigvals[eigvals <= 0], torch.allclose(lambda_post, lambda_post.mT))
+        
+        return lambda_post, (lambda_prior, lambda_obs, row_idx), lambda_prior, lambda_obs
+
+    def loc(self, h_theta, h_y, obs_idx, lambda_post, lambda_prior, lambda_obs, row_idx):
+        batch_size, T, _ = h_theta.shape
+        loc_prior_out = self.loc_prior(h_theta)
+        eta_prior = (lambda_prior @ loc_prior_out.unsqueeze(-1)).squeeze() # (batch_size, T, D)
+
+        loc_obs_out = self.loc_obs(h_y)
+        eta_obs = (lambda_obs @ loc_obs_out.unsqueeze(-1)).squeeze() # (batch_size, num_obs, state_dim)
+
+        # eta = Lambda_x mu_x + Lambda_y mu_y
+        #eta_post = eta_prior + eta_obs
+        eta_post = eta_prior * torch.ones((batch_size, 1, 1)) # (batch_size, T, D)
+        eta_post[row_idx, obs_idx] += eta_obs # (batch_size, num_obs, state_dim)
+        loc_post = torch.linalg.solve(lambda_post, eta_post)
+
+        return loc_post, loc_prior_out, loc_obs_out
+
+class MultivariateGaussianNetworkAlt(Network):
+    def __init__(self, model, net_arch, net_init, fix_obs_scale=True, transform=None):
+        super().__init__(model, net_arch, net_init, fix_obs_scale=fix_obs_scale, transform=transform)
+        self.arg_transforms = {'chol_diag': LowerCholeskyTransform(SoftplusTransform())}
+        
+        # Initialize precision (inv(covariance)) parameters
+        self.precision_net = True
+        if 'net_init' in net_init['chol_diag_obs']:
+            self.chol_lambda_obs = net_init['chol_diag_obs']['net_init']
+        else:
+            self.chol_lambda_obs = Dense(net_arch['net_obs']['n_units'], (self.state_dim * self.state_dim), **net_init['chol_diag_obs'])
+        self.chol_lambda_prior_off = Dense(net_arch['net_prior']['n_units'], (self.state_dim * self.state_dim), **net_init['chol_diag_prior_off'])
+        self.chol_lambda_prior_diag = Dense(net_arch['net_prior']['n_units'], self.state_dim, **net_init['chol_diag_prior_diag'])
+        
+    def init_prior_dist(self, x):
+        self.prior_loc = torch.mean(x, 0) # (state_dim, )
+        self.prior_cov = torch.tensor(np.cov(x.T, ddof=0), dtype=torch.float64) # (state_dim, state_dim)
+        print(self.prior_loc.shape, self.prior_cov.shape) 
+
+    def unc_to_nat(self, unconstrained_chol_diag):
+        # Enforce positivity for diagonal entries (i.e. lower Cholesky)
+        chol_diag = self.arg_transforms['chol_diag'](unconstrained_chol_diag)
+        #print('chol_diag', chol_diag)
+
+        # Calculate Lambda
+        lambda_diag = torch.matmul(chol_diag, chol_diag.mT)
+        #print('lambda_diag', lambda_diag)
+
+        return lambda_diag
+
+    def nat_to_unc(self, precision):
+        chol_lambda = torch.linalg.cholesky(precision)
+        return self.arg_transforms['chol_diag'].inv(chol_lambda)
+
+    def precision(self, h_theta, h_y, obs_idx):
+        # Lambda = Cholesky_inv(diag_y)
+        if self.precision_net:
+            B, T, _ = h_theta.shape
+            B, num_obs, _ = h_y.shape
+            #chol_lambda_prior_out1 = h_theta[:, :, -4:].reshape((B, T, self.state_dim, self.state_dim))
+            off = self.chol_lambda_prior_off(h_theta).reshape(B, T, self.state_dim, self.state_dim).tril(-1) # (batch_size, T, state_dim, state_dim)
+            diag = self.chol_lambda_prior_diag(h_theta).reshape(B, T, self.state_dim).diag_embed()
+            chol_lambda_prior_out = diag + off
+            #print('cholesky(lambda) off', off.mean((0, 1)))
+            #print('cholesky(lambda) diag, unconstrained', diag.mean((0, 1)))
+            #print('cholesky(lambda), unconstrained', chol_lambda_prior_out.mean((0, 1)))
+            chol_lambda_obs_out = self.chol_lambda_obs(h_y).reshape(B, -1, self.state_dim, self.state_dim)        # (batch_size, num_obs, state_dim, state_dim)
+            #print(chol_lambda_prior_out.mean(), chol_lambda_obs_out.mean())
+            lambda_prior = self.unc_to_nat(chol_lambda_prior_out)
+            #print('lambda', lambda_prior.mean((0, 1)), torch.linalg.inv(lambda_prior.mean((0, 1))))
+            lambda_obs = self.unc_to_nat(chol_lambda_obs_out)
+            #lambda_post = lambda_prior + lambda_obs
+            #print(lambda_prior.shape, lambda_obs.shape)
+            #print(lambda_prior.mean((0, 1)), torch.linalg.inv(lambda_prior).mean((0, 1)))
+            #print(lambda_obs.mean((0, 1)), torch.linalg.inv(lambda_obs).mean((0, 1)))
+            lambda_post = lambda_prior * torch.ones((B, 1, 1, 1)) # (batch_size, T, D, D)
+            row_idx = torch.arange(B, dtype=torch.int).unsqueeze(-1) * torch.ones(num_obs, dtype=torch.int) # (batch_size, num_obs)
+            lambda_post[row_idx, obs_idx] += lambda_obs
+            #assert torch.allclose(chol_lambda_prior_out1, chol_lambda_prior_out)
+        else:
+            chol_lambda_out = 1.0 * self.chol_lambda
+            lambda_post = self.unc_to_nat(chol_lambda_out) # (num_obs, state_dim, state_dim)
+        
+        # Verify positive definite
+        if not torch.all(constraints.positive_definite.check(lambda_post)):
+            eigvals = torch.linalg.eigh(lambda_post)[0]
+            print('Sigma not PD, eigvals <= 0:', eigvals[eigvals <= 0], torch.allclose(lambda_post, lambda_post.mT))
+        
+        return lambda_post, (lambda_prior, lambda_obs, row_idx), lambda_prior, lambda_obs
+
+    def loc(self, h_theta, h_y, obs_idx, lambda_post, lambda_prior, lambda_obs, row_idx):
+        batch_size, T, _ = h_theta.shape
+        loc_prior_out = self.loc_prior(h_theta)
+        eta_prior = (lambda_prior @ loc_prior_out.unsqueeze(-1)).squeeze() # (batch_size, T, D)
+
+        loc_obs_out = self.loc_obs(h_y)
+        eta_obs = (lambda_obs @ loc_obs_out.unsqueeze(-1)).squeeze() # (batch_size, num_obs, state_dim)
+
+        # eta = Lambda_x mu_x + Lambda_y mu_y
+        #eta_post = eta_prior + eta_obs
+        eta_post = eta_prior * torch.ones((batch_size, 1, 1)) # (batch_size, T, D)
+        eta_post[row_idx, obs_idx] += eta_obs # (batch_size, num_obs, state_dim)
+        loc_post = torch.linalg.solve(lambda_post, eta_post)
+
+        return loc_post, loc_prior_out, loc_obs_out
+
 class DiagonalGaussianNetwork(Network):
     def __init__(self, model, net_arch, net_init, prior_samples, fix_obs_scale=True, transform=None):
         super().__init__(model, net_arch, net_init, prior_samples, fix_obs_scale=fix_obs_scale, transform=transform)
