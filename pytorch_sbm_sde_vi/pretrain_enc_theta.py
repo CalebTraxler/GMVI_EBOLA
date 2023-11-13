@@ -66,18 +66,18 @@ class Network(nn.Module):
 
     def loss(self, theta, x, y, q_x, p_x, y_idx):
         # E[log p(y, x) - log q(x)]
-        if self.transform is None:
+        try:
             kl = D.kl.kl_divergence(q_x, p_x) #.mean(-1)
-        else:
+        raise NotImplementedError:
             log_p_x = p_x.log_prob(x)
             #log_abs_det_jac = self.sum_log_abs_det_jac(x).sum(-1)
             #entropy = q_x.base_dist.entropy()
             #print(log_p_x.shape, log_abs_det_jac.shape, entropy.shape)
             #kl = -log_p_x.mean(-1)  - log_abs_det_jac.mean(-1) - entropy.mean(-1)
             #neg_entropy0 = - log_abs_det_jac - entropy
-            neg_entropy1 = q_x.log_prob(x)
+            neg_entropy = q_x.log_prob(x)
             #print(neg_entropy0.shape, neg_entropy1.shape, torch.allclose(neg_entropy0, neg_entropy1))
-            kl = -log_p_x + neg_entropy1
+            kl = -log_p_x + neg_entropy
 
         obs_log_prob, p_y = self.obs_log_prob(theta, x, y, y_idx)
         
