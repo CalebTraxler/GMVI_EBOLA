@@ -68,7 +68,7 @@ class Network(nn.Module):
         # E[log p(y, x) - log q(x)]
         try:
             kl = D.kl.kl_divergence(q_x, p_x) #.mean(-1)
-        raise NotImplementedError:
+        except NotImplementedError:
             log_p_x = p_x.log_prob(x)
             #log_abs_det_jac = self.sum_log_abs_det_jac(x).sum(-1)
             #entropy = q_x.base_dist.entropy()
