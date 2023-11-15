@@ -299,7 +299,7 @@ def main():
     dt = 0.2
     model = LotkaVolterra(T, dt)
     obs_rate = None #3.0
-    num_obs = None 8
+    num_obs = None #8
     K = 16
 
     # Input files
