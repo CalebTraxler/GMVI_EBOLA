@@ -206,9 +206,9 @@ def infer(pretrain_net, model, theta, y, y_idx, batch_size, num_prior_samples):
     p_x = pretrain_net.prior_dist(mean_p_x, cov_p_x)
     
     # Loss
-    loss = pretrain_net.loss(theta, x, y, q_x, p_x, y_idx)
+    loss, loss_parts = pretrain_net.loss(theta, x, y, q_x, p_x, y_idx)
     
-    return loss, q_x
+    return loss, loss_parts, q_x
 
 def pretrain(model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num_obs,
              num_prior_samples=500, print_every=None, seed=0, network=MultivariateGaussianNetwork,
@@ -228,11 +228,12 @@ def pretrain(model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num
     #                {'params': pretrain_net.chol_lambda_prior_vals},
     #                {'params': pretrain_net.chol_lambda_obs.parameters()}] #, 'lr': lr*0.1
     optimizer = optim.Adagrad(pretrain_net.parameters(), lr = lr)
-    #scheduler = optim.lr_scheduler.MultiStepLR(optimizer, milestones=[200], gamma=0.1)
+    scheduler = optim.lr_scheduler.MultiStepLR(optimizer, milestones=[1000], gamma=0.1)
     #scheduler = optim.lr_scheduler.StepLR(optimizer, step_size=100, gamma=0.1)
         
     losses = []
     losses_test = []
+    losses_parts = []
     cov_hist = []
     
     for i in range(num_iters + 1):
@@ -245,19 +246,21 @@ def pretrain(model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num
         optimizer.zero_grad()
         
         # Draw a new batch of training sequences
-        obs_idx = sample_obs_idx(model, batch_size, obs_rate, num_obs)
+        #obs_idx = sample_obs_idx(model, batch_size, obs_rate, num_obs)
+        obs_idx = torch.arange(0, model.N, 2) * torch.ones((batch_size, 1), dtype=int)
         theta, x_true, y, y_idx = model.sample(batch_size, None, obs_idx=obs_idx)
         y = torch.stack(y)
         assert torch.all(x_true > 0)
         
-        loss, q_x = infer(pretrain_net, model, theta, y, y_idx, batch_size, num_prior_samples)
+        loss, loss_parts, q_x = infer(pretrain_net, model, theta, y, y_idx, batch_size, num_prior_samples)
         losses.append(loss.item())
+        losses_parts.append(loss_parts)
         base_dist = q_x if pretrain_net.transform is None else q_x.base_dist
         cov_hist.append(base_dist.covariance_matrix.mean(0).detach())
         
         loss.backward()
         optimizer.step()
-        #scheduler.step()
+        scheduler.step()
         
         if print_every is not None and i % print_every == 0:
             if y_test is not None:
@@ -270,7 +273,8 @@ def pretrain(model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num
                 progress_file = '{}/iter{}.pt'.format(progress_dir, i)
                 a, b = i - print_every + 1, i + 1
                 progress_dict = {'net': pretrain_net,
-                                 'losses': losses[a:b]}
+                                 'losses': losses[a:b],
+                                 'losses_parts': losses_parts[a:b]}
                 if y_test is not None:
                     progress_dict['losses_test'] = losses_test[a:b] #-1
                 
@@ -283,6 +287,7 @@ def pretrain(model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num
     out = {'net': pretrain_net,
            'net_init': pretrain_net_init,
            'losses': losses,
+           'losses_parts': losses_parts,
            'losses_test': losses_test,
            'cov_hist': cov_hist}
 
@@ -293,8 +298,8 @@ def main():
     T = 30
     dt = 0.2
     model = LotkaVolterra(T, dt)
-    obs_rate = 3.0
-    num_obs = 8
+    obs_rate = None #3.0
+    num_obs = None 8
     K = 16
 
     # Input files

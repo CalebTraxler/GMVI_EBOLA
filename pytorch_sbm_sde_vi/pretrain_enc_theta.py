@@ -79,7 +79,12 @@ class Network(nn.Module):
         assert kl.shape == (batch_size, T) and obs_log_prob.shape == (batch_size, num_obs)
         #print(log_p_x.mean(), neg_entropy1.mean(), obs_log_prob.mean())
 
-        return (kl.sum(-1) - obs_log_prob.sum(-1)).mean() #, p_y
+        # Decompose loss
+        row_idx = torch.arange(B, dtype=torch.int).unsqueeze(-1) * torch.ones(num_obs, dtype=torch.int)
+        kl_obs = kl[row_idx, obs_idx].mean()
+        kl_prior = kl.mean() - kl_obs
+
+        return (kl.sum(-1) - obs_log_prob.sum(-1)).mean(), (kl_prior.item(), kl_obs.item(), obs_log_prob.mean().item())
         #return (kl.sum() - obs_log_prob.sum()) / (batch_size * T)
 
     def sum_log_abs_det_jac(self, x):
