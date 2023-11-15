@@ -360,12 +360,12 @@ def main():
     off_rnd = torch.normal(torch.zeros(K, 1), 0.001).diag_embed(-1)
     chol_diag_vals_init = diag_rnd + off_rnd # (K, D, D)
 
-    net_prior_init = {'weight_init': nn.init.normal_, #(lambda x: nn.init.normal_(x, std=0.1)),
-                      'bias_init': nn.init.normal_} #(lambda x: nn.init.normal_(x, std=0.1))}
-    loc_prior_init = {'weight_init': nn.init.normal_, #(lambda x: nn.init.normal_(x, std=0.1)),
-                      'bias_init': nn.init.normal_} #(lambda x: nn.init.normal_(x, std=0.1))}
-    chol_diag_prior_init = {'weight_init': nn.init.normal_, #(lambda x: nn.init.normal_(x, std=0.1)),
-                            'bias_init': nn.init.normal_}
+    net_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.1)),
+                      'bias_init': nn.init.zeros_}
+    loc_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.1)),
+                      'bias_init': nn.init.zeros_}
+    chol_diag_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.1)),
+                            'bias_init': nn.init.zeros_}
     chol_diag_prior_vals_init = {'val_init': chol_diag_vals_init,
                                  'K': K}
     #chol_diag_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.001)), #(lambda x: nn.init.normal_(x, std=0.001)),
@@ -388,7 +388,7 @@ def main():
     
     seed = 100 # 200, 300
     pretrain_lr = 1e-2
-    pretrain_iters = 1000
+    pretrain_iters = 10000
     batch_size = 100
     print_every = pretrain_iters//10
     
