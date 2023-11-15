@@ -253,7 +253,7 @@ def pretrain(model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num
         loss, q_x = infer(pretrain_net, model, theta, y, y_idx, batch_size, num_prior_samples)
         losses.append(loss.item())
         base_dist = q_x if pretrain_net.transform is None else q_x.base_dist
-        cov_hist.append(base_dist.covariance_matrix.detach())
+        cov_hist.append(base_dist.covariance_matrix.mean(0).detach())
         
         loss.backward()
         optimizer.step()
@@ -264,7 +264,7 @@ def pretrain(model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num
                 print('Iteration {} loss: {}, test loss: {}'.format(i, loss.item(), loss_test.item()))
             else:
                 print('Iteration {} loss: {}'.format(i, loss.item()))
-            print('Cov', cov_hist[-1].mean((0, 1)))
+            print('Cov', cov_hist[-1].mean(0))
 
             if progress_dir is not None:
                 progress_file = '{}/iter{}.pt'.format(progress_dir, i)
