@@ -228,7 +228,7 @@ def pretrain(model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num
     #                {'params': pretrain_net.chol_lambda_prior_vals},
     #                {'params': pretrain_net.chol_lambda_obs.parameters()}] #, 'lr': lr*0.1
     optimizer = optim.Adagrad(pretrain_net.parameters(), lr = lr)
-    scheduler = optim.lr_scheduler.MultiStepLR(optimizer, milestones=[1000], gamma=0.1)
+    #scheduler = optim.lr_scheduler.MultiStepLR(optimizer, milestones=[1000], gamma=0.1)
     #scheduler = optim.lr_scheduler.StepLR(optimizer, step_size=100, gamma=0.1)
         
     losses = []
@@ -260,7 +260,7 @@ def pretrain(model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num
         
         loss.backward()
         optimizer.step()
-        scheduler.step()
+        #scheduler.step()
         
         if print_every is not None and i % print_every == 0:
             if y_test is not None:
@@ -310,7 +310,7 @@ def main():
     init_file = '{}/pretrain_obs.pt'.format(in_dir)
 
     # Output files
-    out_dir = 'results/sim/LV_SP_dt0-2_encode_theta/pretrain'
+    out_dir = 'results/sim/LV_SP_dt0-2_encode_theta/pretrain0'
     out_file = '{}/out.pt'.format(out_dir)
 
     # Create output dir if doesn't yet exist
@@ -361,20 +361,16 @@ def main():
     #off_rnd = torch.normal(torch.zeros((K, 1)), 1).diag_embed(-1)
     #chol_diag_vals_init = diag_rnd + off_rnd # (K, D, D)
 
-    diag_rnd = torch.normal(torch.ones(K, model.state_dim) * -3, 1).diag_embed()
-    off_rnd = torch.normal(torch.zeros(K, 1), 0.001).diag_embed(-1)
-    chol_diag_vals_init = diag_rnd + off_rnd # (K, D, D)
+    #diag_rnd = torch.normal(torch.ones(K, model.state_dim) * -3, 1).diag_embed()
+    #off_rnd = torch.normal(torch.zeros(K, 1), 0.001).diag_embed(-1)
+    #chol_diag_vals_init = diag_rnd + off_rnd # (K, D, D)
 
     net_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.1)),
                       'bias_init': nn.init.zeros_}
     loc_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.1)),
                       'bias_init': nn.init.zeros_}
-    chol_diag_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.1)),
+    chol_diag_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.001)), #(lambda x: nn.init.normal_(x, std=0.001)),
                             'bias_init': nn.init.zeros_}
-    chol_diag_prior_vals_init = {'val_init': chol_diag_vals_init,
-                                 'K': K}
-    #chol_diag_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.001)), #(lambda x: nn.init.normal_(x, std=0.001)),
-    #                        'bias_init': (lambda x: nn.init.normal_(x, mean=-3))} #(lambda x: nn.init.normal_(x, mean=-3.0))}
     
     # Obs network init (pretrained)
     net_obs_init = {'net_init': pretrain_obs.network}
@@ -398,7 +394,7 @@ def main():
     print_every = pretrain_iters//10
     
     out = pretrain(model, pretrain_lr, pretrain_iters, batch_size, net_arch, net_init, obs_rate, num_obs,
-                   print_every=print_every, seed=seed, y_test=None, network=MultivariateGaussianNetworkLC, progress_dir=out_dir)
+                   print_every=print_every, seed=seed, y_test=None, network=MultivariateGaussianNetwork, progress_dir=out_dir)
     torch.save(out, out_file)
 
 if __name__ == "__main__":

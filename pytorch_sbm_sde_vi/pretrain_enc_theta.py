@@ -80,11 +80,18 @@ class Network(nn.Module):
         #print(log_p_x.mean(), neg_entropy1.mean(), obs_log_prob.mean())
 
         # Decompose loss
-        row_idx = torch.arange(B, dtype=torch.int).unsqueeze(-1) * torch.ones(num_obs, dtype=torch.int)
-        kl_obs = kl[row_idx, obs_idx].mean()
-        kl_prior = kl.mean() - kl_obs
+        batch_idx = torch.arange(batch_size, dtype=torch.int).unsqueeze(-1) * torch.ones(num_obs, dtype=torch.int)
+        kl_obs = kl[batch_idx, y_idx].sum()
+        kl_prior = kl.sum() - kl_obs
+        #T_obs = len(y_idx[0])
+        #T_no_obs = self.model.N - T_obs
+        #loss = (kl.sum(-1) - obs_log_prob.sum(-1)).mean()
+        #loss1 = 1/batch_size * (kl_prior * (batch_size*T_no_obs) + kl_obs * (batch_size*T_obs) - obs_log_prob.mean() * (batch_size*T_obs))
+        #assert torch.isclose(obs_log_prob.sum(-1).mean(), obs_log_prob.mean()*(batch_size*T_obs)/batch_size)
+        ##print(kl.sum(-1).mean(), (kl_prior * (batch_size*T_no_obs) + kl_obs * (batch_size*T_obs))/batch_size)
+        #print(kl_obs, kl.sum(-1).mean())
 
-        return (kl.sum(-1) - obs_log_prob.sum(-1)).mean(), (kl_prior.item(), kl_obs.item(), obs_log_prob.mean().item())
+        return loss, (kl_prior.item(), kl_obs.item(), obs_log_prob.sum().item())
         #return (kl.sum() - obs_log_prob.sum()) / (batch_size * T)
 
     def sum_log_abs_det_jac(self, x):
