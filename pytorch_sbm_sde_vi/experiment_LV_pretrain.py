@@ -369,8 +369,10 @@ def main():
                       'bias_init': nn.init.zeros_}
     loc_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.1)),
                       'bias_init': nn.init.zeros_}
-    chol_diag_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.001)), #(lambda x: nn.init.normal_(x, std=0.001)),
+    chol_diag_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.1)), #(lambda x: nn.init.normal_(x, std=0.001)),
                             'bias_init': nn.init.zeros_}
+    chol_diag_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.001)),
+                            'bias_init': (lambda x: nn.init.normal_(x, mean=-3, std=0.1))} #(lambda x: nn.init.normal_(x, mean=-3.0))}
     
     # Obs network init (pretrained)
     net_obs_init = {'net_init': pretrain_obs.network}
