@@ -384,7 +384,7 @@ def main():
     #chol_diag_obs_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.001)), # custom_init_(x, chol_diag_prior_vals)
     #                        'bias_init': (lambda x: custom_init_(x, chol_diag_bias_init))}
     
-    net_init = {'net_prior': net_prior_init, 'loc_prior': loc_prior_init, 'chol_diag_prior': chol_diag_prior_init, 'chol_diag_prior_vals': chol_diag_prior_vals_init,
+    net_init = {'net_prior': net_prior_init, 'loc_prior': loc_prior_init, 'chol_diag_prior': chol_diag_prior_init,
                 'net_obs': net_obs_init, 'loc_obs': loc_obs_init, 'chol_diag_obs': chol_diag_obs_init}
     
     seed = 100 # 200, 300
