@@ -85,7 +85,7 @@ class Network(nn.Module):
         kl_prior = kl.sum() - kl_obs
         #T_obs = len(y_idx[0])
         #T_no_obs = self.model.N - T_obs
-        #loss = (kl.sum(-1) - obs_log_prob.sum(-1)).mean()
+        loss = (kl.sum(-1) - obs_log_prob.sum(-1)).mean()
         #loss1 = 1/batch_size * (kl_prior * (batch_size*T_no_obs) + kl_obs * (batch_size*T_obs) - obs_log_prob.mean() * (batch_size*T_obs))
         #assert torch.isclose(obs_log_prob.sum(-1).mean(), obs_log_prob.mean()*(batch_size*T_obs)/batch_size)
         ##print(kl.sum(-1).mean(), (kl_prior * (batch_size*T_no_obs) + kl_obs * (batch_size*T_obs))/batch_size)
@@ -215,6 +215,79 @@ class MultivariateGaussianNetwork(Network):
         else:
             chol_lambda_out = 1.0 * self.chol_lambda
             lambda_post = self.unc_to_nat(chol_lambda_out) # (num_obs, state_dim, state_dim)
+        
+        # Verify positive definite
+        if not torch.all(constraints.positive_definite.check(lambda_post)):
+            eigvals = torch.linalg.eigh(lambda_post)[0]
+            print('Sigma not PD, eigvals <= 0:', eigvals[eigvals <= 0], torch.allclose(lambda_post, lambda_post.mT))
+        
+        return lambda_post, (lambda_prior, lambda_obs, row_idx), lambda_prior, lambda_obs
+
+class MultivariateGaussianNetworkScale(Network):
+    def __init__(self, model, net_arch, net_init, fix_obs_scale=True, transform=None):
+        super().__init__(model, net_arch, net_init, fix_obs_scale=fix_obs_scale, transform=transform)
+        self.arg_transforms = {'chol_diag': LowerCholeskyTransform(SoftplusTransform())}
+        
+        # Initialize precision (inv(covariance)) parameters
+        self.precision_net = True
+        if 'net_init' in net_init['chol_diag_obs']:
+            self.chol_lambda_obs = net_init['chol_diag_obs']['net_init']
+        else:
+            self.chol_lambda_obs = Dense(net_arch['net_obs']['n_units'], (self.state_dim * self.state_dim), **net_init['chol_diag_obs'])
+        self.lambda_prior_scale = Dense(net_arch['net_prior']['n_units'], self.state_dim, **net_init['lambda_prior_scale'])
+        
+    def encode(self, data, obs_idx, theta, lambda_x):
+        h_y = self.net_obs(data)
+        h_theta = self.net_prior(theta)
+
+        precision, lambda_tmp, lambda_prior, lambda_obs = self.precision(h_theta, h_y, obs_idx, lambda_x) # (num_obs, state_dim, state_dim)
+        loc, loc_prior, loc_obs = self.loc(h_theta, h_y, obs_idx, precision, *lambda_tmp) # (num_obs, state_dim)
+        
+        q_base = D.multivariate_normal.MultivariateNormal(loc, precision_matrix=precision)
+        if self.transform is not None:
+            q = D.transformed_distribution.TransformedDistribution(q_base, self.transform)
+        else:
+            q = q_base
+
+        return q #, loc_prior, lambda_prior, loc_obs, lambda_obs
+
+    def init_prior_dist(self, x):
+        self.prior_loc = torch.mean(x, 0) # (state_dim, )
+        self.prior_cov = torch.tensor(np.cov(x.T, ddof=0), dtype=torch.float64) # (state_dim, state_dim)
+        print(self.prior_loc.shape, self.prior_cov.shape) 
+
+    def unc_to_nat(self, unconstrained_chol_diag):
+        # Enforce positivity for diagonal entries (i.e. lower Cholesky)
+        chol_diag = self.arg_transforms['chol_diag'](unconstrained_chol_diag)
+        #print('chol_diag', chol_diag)
+
+        # Calculate Lambda
+        lambda_diag = torch.matmul(chol_diag, chol_diag.mT)
+        #print('lambda_diag', lambda_diag)
+
+        return lambda_diag
+
+    def nat_to_unc(self, precision):
+        chol_lambda = torch.linalg.cholesky(precision)
+        return self.arg_transforms['chol_diag'].inv(chol_lambda)
+
+    def precision(self, h_theta, h_y, obs_idx, lambda_prior_in):
+        B, T, _ = h_theta.shape
+        B, num_obs, _ = h_y.shape
+
+        # Lambda_x
+        lambda_prior_scale_out = self.lambda_prior_scale(h_theta).reshape(B, T, self.state_dim) # (batch_size, T, state_dim, state_dim)
+        lambda_prior = torch.diag_embed(lambda_prior_scale_out) @ lambda_prior_in @ torch.diag_embed(lambda_prior_scale_out)
+        assert lambda_prior.shape == (B, T, self.state_dim, self.state_dim)
+
+        # Lambda_y
+        chol_lambda_obs_out = self.chol_lambda_obs(h_y).reshape(B, -1, self.state_dim, self.state_dim)         # (batch_size, num_obs, state_dim, state_dim)
+        lambda_obs = self.unc_to_nat(chol_lambda_obs_out)
+
+        # Lambda = Lambda_x + Lambda_y
+        lambda_post = lambda_prior * torch.ones((B, 1, 1, 1)) # (batch_size, T, D, D)
+        row_idx = torch.arange(B, dtype=torch.int).unsqueeze(-1) * torch.ones(num_obs, dtype=torch.int) # (batch_size, num_obs)
+        lambda_post[row_idx, obs_idx] += lambda_obs
         
         # Verify positive definite
         if not torch.all(constraints.positive_definite.check(lambda_post)):
