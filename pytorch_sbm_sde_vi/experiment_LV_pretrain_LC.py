@@ -310,7 +310,7 @@ def main():
     init_file = '{}/pretrain_obs.pt'.format(in_dir)
 
     # Output files
-    out_dir = 'results/sim/LV_SP_dt0-2_encode_theta/pretrain'
+    out_dir = 'results/sim/LV_SP_dt0-2_encode_theta/pretrain_lc'
     out_file = '{}/out.pt'.format(out_dir)
 
     # Create output dir if doesn't yet exist
@@ -357,11 +357,7 @@ def main():
                 'net_obs': net_obs_arch}
     
     # Prior network init
-    #diag_rnd = torch.normal(torch.ones(1, model.state_dim) * torch.linspace(-5, 0, K).unsqueeze(-1), 1).diag_embed()
-    #off_rnd = torch.normal(torch.zeros((K, 1)), 1).diag_embed(-1)
-    #chol_diag_vals_init = diag_rnd + off_rnd # (K, D, D)
-
-    diag_rnd = torch.normal(torch.ones(K, model.state_dim) * -3, 1).diag_embed()
+    diag_rnd = torch.normal(torch.ones(model.state_dim) * torch.linspace(-5, 5, K).unsqueeze(-1), 0.1).diag_embed()
     off_rnd = torch.normal(torch.zeros(K, 1), 0.001).diag_embed(-1)
     chol_diag_vals_init = diag_rnd + off_rnd # (K, D, D)
 

@@ -223,6 +223,22 @@ class MultivariateGaussianNetwork(Network):
         
         return lambda_post, (lambda_prior, lambda_obs, row_idx), lambda_prior, lambda_obs
 
+    def loc(self, h_theta, h_y, obs_idx, lambda_post, lambda_prior, lambda_obs, row_idx):
+        batch_size, T, _ = h_theta.shape
+        loc_prior_out = self.loc_prior(h_theta)
+        eta_prior = (lambda_prior @ loc_prior_out.unsqueeze(-1)).squeeze() # (batch_size, T, D)
+
+        loc_obs_out = self.loc_obs(h_y)
+        eta_obs = (lambda_obs @ loc_obs_out.unsqueeze(-1)).squeeze() # (batch_size, num_obs, state_dim)
+
+        # eta = Lambda_x mu_x + Lambda_y mu_y
+        #eta_post = eta_prior + eta_obs
+        eta_post = eta_prior * torch.ones((batch_size, 1, 1)) # (batch_size, T, D)
+        eta_post[row_idx, obs_idx] += eta_obs # (batch_size, num_obs, state_dim)
+        loc_post = torch.linalg.solve(lambda_post, eta_post)
+
+        return loc_post, loc_prior_out, loc_obs_out
+
 class MultivariateGaussianNetworkScale(Network):
     def __init__(self, model, net_arch, net_init, fix_obs_scale=True, transform=None):
         super().__init__(model, net_arch, net_init, fix_obs_scale=fix_obs_scale, transform=transform)
