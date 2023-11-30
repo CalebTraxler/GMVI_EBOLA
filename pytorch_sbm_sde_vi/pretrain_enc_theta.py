@@ -5,7 +5,7 @@ from transform import *
 from modules import *
 
 class Network(nn.Module):
-    def __init__(self, model, net_arch, net_init, fix_obs_scale=True, transform=None):
+    def __init__(self, model, net_arch, net_init, fix_obs_scale=True, transform=None, entropy_scale=1.0):
         super().__init__()
         print(net_arch)
         self.state_dim = model.state_dim
@@ -13,6 +13,7 @@ class Network(nn.Module):
         self.fix_obs_scale = fix_obs_scale
         self.transform = transform
         self.model = model
+        self.entropy_scale = entropy_scale
         #self.init_prior_dist(prior_samples)
         
         # Shared network
@@ -67,6 +68,9 @@ class Network(nn.Module):
         # E[log p(y, x) - log q(x)]
         try:
             kl = D.kl.kl_divergence(q_x, p_x) #.mean(-1)
+            if self.entropy_scale != 1:
+                neg_entropy = -q_x.entropy()
+                kl += (self.entropy_scale - 1) * neg_entropy
         except NotImplementedError:
             log_p_x = p_x.log_prob(x)
             neg_entropy = q_x.log_prob(x)
@@ -329,8 +333,8 @@ class MultivariateGaussianNetworkScale(Network):
         return loc_post, loc_prior_out, loc_obs_out
 
 class MultivariateGaussianNetworkLC(Network):
-    def __init__(self, model, net_arch, net_init, fix_obs_scale=True, transform=None):
-        super().__init__(model, net_arch, net_init, fix_obs_scale=fix_obs_scale, transform=transform)
+    def __init__(self, model, net_arch, net_init, fix_obs_scale=True, transform=None, entropy_scale=1.0):
+        super().__init__(model, net_arch, net_init, fix_obs_scale=fix_obs_scale, transform=transform, entropy_scale=entropy_scale)
         self.arg_transforms = {'chol_diag': LowerCholeskyTransform(SoftplusTransform())}
         
         # Initialize precision (inv(covariance)) parameters

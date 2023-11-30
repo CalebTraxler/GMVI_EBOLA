@@ -212,11 +212,11 @@ def infer(pretrain_net, model, theta, y, y_idx, batch_size, num_prior_samples):
 
 def pretrain(model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num_obs,
              num_prior_samples=500, print_every=None, seed=0, network=MultivariateGaussianNetwork,
-             y_test=None, y_test_idx=None, theta_test=None, progress_dir=None):
+             y_test=None, y_test_idx=None, theta_test=None, progress_dir=None, entropy_scale=1.0):
     torch.manual_seed(seed)
 
     # Init network
-    pretrain_net = network(model, net_arch, net_init, transform=None)
+    pretrain_net = network(model, net_arch, net_init, transform=None, entropy_scale=entropy_scale)
     pretrain_net_init = copy.deepcopy(pretrain_net)
 
     # Optimizer
@@ -300,7 +300,8 @@ def main():
     model = LotkaVolterra(T, dt)
     obs_rate = None #3.0
     num_obs = None #8
-    K = 1
+    K = 16
+    entropy_scale = 10.0
 
     # Input files
     in_dir = 'data/sim/LV_SP_dt0-2_encode_theta'
@@ -310,7 +311,7 @@ def main():
     init_file = '{}/pretrain_obs.pt'.format(in_dir)
 
     # Output files
-    out_dir = 'results/sim/LV_SP_dt0-2_encode_theta/pretrain_lc_k1'
+    out_dir = 'results/sim/LV_SP_dt0-2_encode_theta/pretrain_lc_c10'
     out_file = '{}/out.pt'.format(out_dir)
 
     # Create output dir if doesn't yet exist
@@ -357,8 +358,8 @@ def main():
                 'net_obs': net_obs_arch}
     
     # Prior network init
-    #diag_rnd = torch.normal(torch.ones(model.state_dim) * torch.linspace(-5, 5, K).unsqueeze(-1), 0.1).diag_embed()
-    diag_rnd = torch.normal(torch.zeros(model.state_dim), 0.1).diag_embed()
+    diag_rnd = torch.normal(torch.ones(model.state_dim) * torch.linspace(-5, 5, K).unsqueeze(-1), 0.1).diag_embed()
+    #diag_rnd = torch.normal(torch.zeros(model.state_dim), 0.1).diag_embed()
     off_rnd = torch.normal(torch.zeros(K, 1), 0.001).diag_embed(-1)
     chol_diag_vals_init = diag_rnd + off_rnd # (K, D, D)
 
@@ -390,7 +391,7 @@ def main():
     
     seed = 100 # 200, 300
     pretrain_lr = 1e-2
-    pretrain_iters = 10000
+    pretrain_iters = 10#000
     batch_size = 100
     print_every = pretrain_iters//10
     
