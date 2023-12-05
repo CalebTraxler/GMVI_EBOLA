@@ -254,7 +254,7 @@ class MultivariateGaussianNetworkScale(Network):
             self.chol_lambda_obs = net_init['chol_diag_obs']['net_init']
         else:
             self.chol_lambda_obs = Dense(net_arch['net_obs']['n_units'], (self.state_dim * self.state_dim), **net_init['chol_diag_obs'])
-        self.lambda_prior_scale = Dense(net_arch['net_prior']['n_units'], self.state_dim, **net_init['lambda_prior_scale'])
+        self.lambda_prior_scale = Dense(net_arch['net_prior']['n_units'], self.state_dim, 'softplus', **net_init['lambda_prior_scale'])
         
     def encode(self, data, obs_idx, theta, lambda_x):
         h_y = self.net_obs(data)
@@ -297,6 +297,7 @@ class MultivariateGaussianNetworkScale(Network):
 
         # Lambda_x
         lambda_prior_scale_out = self.lambda_prior_scale(h_theta).reshape(B, T, self.state_dim) # (batch_size, T, state_dim, state_dim)
+        lambda_prior_scale_out = torch.clamp(lambda_prior_scale_out, min=1e-6, max=None)
         lambda_prior = torch.diag_embed(lambda_prior_scale_out) @ lambda_prior_in @ torch.diag_embed(lambda_prior_scale_out)
         assert lambda_prior.shape == (B, T, self.state_dim, self.state_dim)
 
