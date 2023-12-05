@@ -109,6 +109,56 @@ class Conv(nn.Module):
             x = self.dropout(x)
         return x
 
+class NewArchitecture(nn.Module):
+    def __init__(self, n_layers, n_in_x, n_in_y, n_units, connection_type='sequential', activation='elu',
+                 batch_norm=False, layer_norm=False, weight_norm=False, dropout=False, weight_init=nn.init.uniform_, bias_init=nn.init.uniform_):
+        super().__init__()
+        self.layers_x = nn.ModuleList([])
+        self.layers_y = nn.ModuleList([])
+        self.connection_type = connection_type
+
+        if connection_type == 'residual':
+            self.initial_dense_x = Dense(n_in_x, n_units)
+            self.initial_dense_y = Dense(n_in_y, n_units)
+            n_in_x = n_units
+            n_in_y = 2*n_units
+
+        for i in range(n_layers):
+            layer_x = Dense(n_in_x, n_units, activation=activation, batch_norm=batch_norm, layer_norm=layer_norm, weight_norm=weight_norm, dropout=dropout,
+                            weight_init=weight_init, bias_init=bias_init)
+            layer_y = Dense(n_in_y, n_units, activation=activation, batch_norm=batch_norm, layer_norm=layer_norm, weight_norm=weight_norm, dropout=dropout,
+                            weight_init=weight_init, bias_init=bias_init)
+            self.layers_x.append(layer_x)
+            self.layers_y.append(layer_y)
+
+            n_in_x = n_units
+            n_in_y = 2*n_units
+
+    def forward(self, x, y, y_idx):
+        if self.connection_type == 'residual':
+            x = self.initial_dense_x(x) # (B, T, H)
+            y = self.initial_dense_y(y) # (B, num_obs, H)
+
+        for i, (layer_x, layer_y) in enumerate(zip(self.layers_x, self.layers_y)):
+            # Prior network
+            if self.connection_type == 'sequential':
+                x = layer_x(x)
+            elif self.connection_type == 'residual':
+                x = x + layer_x(x)
+            else:
+                raise NotImplementedError
+
+            # Observation network
+            batch_size, num_obs, _ = y.shape
+            batch_idx = torch.arange(batch_size, dtype=torch.int).unsqueeze(-1) * torch.ones(num_obs, dtype=torch.int)
+            y_cat = torch.cat((x[batch_idx, y_idx], y), dim=-1) # (B, T, 2H)
+            if self.connection_type == 'sequential':
+                y = layer_y(y_cat)       # (B, T, H)
+            elif self.connection_type == 'residual':
+                y = y + layer_y(y_cat)
+
+        return x, y
+
 class MultiLayerPerceptron(nn.Module):
     def __init__(self, n_layers, n_in, n_units, connection_type='sequential', activation='elu',
                  batch_norm=False, layer_norm=False, weight_norm=False, dropout=False, weight_init=nn.init.uniform_, bias_init=nn.init.uniform_):
@@ -132,7 +182,6 @@ class MultiLayerPerceptron(nn.Module):
 
     def forward(self, x):
         for i, layer in enumerate(self.layers):
-            #print('layer', i+1)
             if self.connection_type == 'sequential':
                 x = layer(x)
             elif self.connection_type == 'residual':
