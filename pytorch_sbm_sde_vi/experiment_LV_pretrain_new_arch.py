@@ -287,7 +287,7 @@ def main():
     #init_file = '{}/pretrain_obs.pt'.format(in_dir)
 
     # Output files
-    out_dir = 'results/sim/LV_SP_dt0-2_encode_theta/pretrain_new_arch'
+    out_dir = 'results/sim/LV_SP_dt0-2_encode_theta/pretrain_new_arch1'
     out_file = '{}/out.pt'.format(out_dir)
 
     # Create output dir if doesn't yet exist
@@ -333,14 +333,14 @@ def main():
     # Obs network init (pretrained)
     out_loc_y_init = {'weight_init':  (lambda x: nn.init.normal_(x, std=0.1)),
                       'bias_init': nn.init.zeros_}
-    out_w_y_init = {'weight_init':  (lambda x: nn.init.normal_(x, std=0.1)),
-                    'bias_init': nn.init.zeros_}
-    chol_lambda_y_init = {'val_init': chol_lambda_init_vals,
-                          'K': 16}
+    out_chol_lambda_y_init = {'weight_init':  (lambda x: nn.init.normal_(x, std=0.1)),
+                              'bias_init': nn.init.zeros_}
+    #chol_lambda_y_init = {'val_init': chol_lambda_init_vals,
+    #                      'K': 16}
 
     net_init = {'net': net_prior_init,
                 'out_loc_x': out_loc_x_init, 'out_w_x': out_w_x_init, 'chol_lambda_x': chol_lambda_x_init,
-                'out_loc_y': out_loc_y_init, 'out_w_y': out_w_y_init, 'chol_lambda_y': chol_lambda_y_init}
+                'out_loc_y': out_loc_y_init, 'out_chol_lambda_y': out_chol_lambda_y_init}
     
     seed = 100 # 200, 300
     pretrain_lr = 1e-2
