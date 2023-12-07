@@ -84,10 +84,11 @@ class MultivariateGaussianNetworkLC(Network):
         
         # Initialize precision (inv(covariance)) parameters
         self.out_w_x = Dense(net_arch['n_units'], net_init['chol_lambda_x']['K'], 'softmax', **net_init['out_w_x'])
-        self.out_w_y = Dense(net_arch['n_units'], net_init['chol_lambda_y']['K'], 'softmax', **net_init['out_w_y'])
-
         self.chol_lambda_x = nn.Parameter(net_init['chol_lambda_x']['val_init']) # (K, D, D)
-        self.chol_lambda_y = nn.Parameter(net_init['chol_lambda_y']['val_init']) # (K, D, D)
+
+        #self.out_w_y = Dense(net_arch['n_units'], net_init['chol_lambda_y']['K'], 'softmax', **net_init['out_w_y'])
+        #self.chol_lambda_y = nn.Parameter(net_init['chol_lambda_y']['val_init']) # (K, D, D)
+        self.out_chol_lambda_y = Dense(net_arch['n_units'], (self.state_dim * self.state_dim), **net_init['out_chol_lambda_y'])
 
     def init_prior_dist(self, x):
         self.prior_loc = torch.mean(x, 0) # (state_dim, )
@@ -129,9 +130,11 @@ class MultivariateGaussianNetworkLC(Network):
         lambda_prior = self.weighted_sum(lambda_prior_probs, lambda_prior_vals)
         
         # Lambda_y
-        lambda_obs_probs = self.out_w_y(h_y).reshape(B, num_obs, -1) # (batch_size, T, K)
-        lambda_obs_vals = self.unc_to_nat(self.chol_lambda_y)
-        lambda_obs = self.weighted_sum(lambda_obs_probs, lambda_obs_vals)
+        #lambda_obs_probs = self.out_w_y(h_y).reshape(B, num_obs, -1) # (batch_size, T, K)
+        #lambda_obs_vals = self.unc_to_nat(self.chol_lambda_y)
+        #lambda_obs = self.weighted_sum(lambda_obs_probs, lambda_obs_vals)
+        chol_lambda_obs = self.out_chol_lambda_y(h_y).reshape(B, num_obs, self.state_dim, self.state_dim)         # (batch_size, num_obs, state_dim, state_dim)
+        lambda_obs = self.unc_to_nat(chol_lambda_obs)
 
         # Lambda = Lambda_x + Lambda_y
         lambda_post = lambda_prior * torch.ones([]) # (batch_size, T, D, D)
