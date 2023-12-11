@@ -258,6 +258,11 @@ def pretrain(model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num
         base_dist = q_x if pretrain_net.transform is None else q_x.base_dist
         cov_hist.append(base_dist.covariance_matrix.mean(0).detach())
         
+        if i < num_iters // 10:
+            pretrain_net.chol_lambda_prior_vals.requires_grad = False
+        else:
+            pretrain_net.chol_lambda_prior_vals.requires_grad = True
+
         loss.backward()
         optimizer.step()
         #scheduler.step()
@@ -301,17 +306,17 @@ def main():
     obs_rate = None #3.0
     num_obs = None #8
     K = 16
-    entropy_scale = 10.0
 
     # Input files
     in_dir = 'data/sim/LV_SP_dt0-2_encode_theta'
     data_file = '{}/y_dict_test.pt'.format(in_dir)
     p_theta_file = '{}/p_theta.pt'.format(in_dir)
     x0_file = '{}/p_x0.pt'.format(in_dir)
-    init_file = '{}/pretrain_obs.pt'.format(in_dir)
+    init_file_obs = '{}/pretrain_obs.pt'.format(in_dir)
+    init_file_cov = '{}/cov_clusters.pt'.format(in_dir)
 
     # Output files
-    out_dir = 'results/sim/LV_SP_dt0-2_encode_theta/pretrain_lc_c10'
+    out_dir = 'results/sim/LV_SP_dt0-2_encode_theta/pretrain_lc_kmeans'
     out_file = '{}/out.pt'.format(out_dir)
 
     # Create output dir if doesn't yet exist
@@ -330,7 +335,8 @@ def main():
     # Load model parameters
     p_x0 = torch.load(x0_file)
     p_theta = torch.load(p_theta_file)
-    pretrain_obs = torch.load(init_file)
+    pretrain_obs = torch.load(init_file_obs)
+    cov_clusters = torch.load(init_file_cov)
     model.p_x0 = p_x0
     model.p_theta = p_theta
     model.fix_obs_scale = True
@@ -358,10 +364,11 @@ def main():
                 'net_obs': net_obs_arch}
     
     # Prior network init
-    diag_rnd = torch.normal(torch.ones(model.state_dim) * torch.linspace(-5, 5, K).unsqueeze(-1), 0.1).diag_embed()
+    #diag_rnd = torch.normal(torch.ones(model.state_dim) * torch.linspace(-5, 5, K).unsqueeze(-1), 0.1).diag_embed()
     #diag_rnd = torch.normal(torch.zeros(model.state_dim), 0.1).diag_embed()
-    off_rnd = torch.normal(torch.zeros(K, 1), 0.001).diag_embed(-1)
-    chol_diag_vals_init = diag_rnd + off_rnd # (K, D, D)
+    #off_rnd = torch.normal(torch.zeros(K, 1), 0.001).diag_embed(-1)
+    lambda_clusters = torch.linalg.inv(cov_clusters)
+    chol_diag_vals_init = nat_to_unc(lambda_clusters) #diag_rnd + off_rnd # (K, D, D)
 
     net_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.1)),
                       'bias_init': nn.init.zeros_}
@@ -391,7 +398,7 @@ def main():
     
     seed = 100 # 200, 300
     pretrain_lr = 1e-2
-    pretrain_iters = 10#000
+    pretrain_iters = 10000
     batch_size = 100
     print_every = pretrain_iters//10
     
