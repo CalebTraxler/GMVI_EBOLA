@@ -313,7 +313,7 @@ def main():
     p_theta_file = '{}/p_theta.pt'.format(in_dir)
     x0_file = '{}/p_x0.pt'.format(in_dir)
     init_file_obs = '{}/pretrain_obs.pt'.format(in_dir)
-    init_file_cov = '{}/cov_clusters.pt'.format(in_dir)
+    init_file_cov = '{}/cov_clusters_bregman.pt'.format(in_dir)
 
     # Output files
     out_dir = 'results/sim/LV_SP_dt0-2_encode_theta/pretrain_lc_kmeans'
