@@ -173,7 +173,7 @@ def prior_stats(model, theta, num_samples):
 
 def extract_prior_features(model, theta, num_samples):
     loc, cov = prior_stats(model, theta, num_samples) # (B, T, D), (B, T, D, D)
-    #B, T, D = loc.shape
+    B, T, D = loc.shape
     #precision = torch.linalg.inv(cov)      # (B, T, D, D)
     #unc_precision = nat_to_unc(precision)  # (B, T, D, D)
     features = torch.cat((loc.reshape((B, T, -1)), cov.reshape(B, T, -1)), dim=-1) # (batch_size, T, num_features)
