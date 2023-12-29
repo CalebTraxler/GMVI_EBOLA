@@ -6,8 +6,8 @@
 #SBATCH --time=3-0 # A time limit of zero requests that no time limit be imposed. Acceptable time formats include "minutes", "minutes:seconds", "hours:minutes:seconds", "days-hours", "days-hours:minutes" and "days-hours:minutes:seconds".
 #SBATCH --partition=liv.p # specify gpu partition
 #SBATCH --job-name=pretrain_lc # job name
-#SBATCH --output=/home/dsujono/Projects/semi_amortized_smoothing/pytorch_sbm_sde_vi/logs/pretrain_lc_kmeans.out # output filename
-#SBATCH --error=/home/dsujono/Projects/semi_amortized_smoothing/pytorch_sbm_sde_vi/logs/pretrain_lc_kmeans.err # error log filename; refer to Slurm filename patterns for replacement symbols
+#SBATCH --output=/home/dsujono/Projects/semi_amortized_smoothing/pytorch_sbm_sde_vi/logs/pretrain_lc_bregman_cov_features.out # output filename
+#SBATCH --error=/home/dsujono/Projects/semi_amortized_smoothing/pytorch_sbm_sde_vi/logs/pretrain_lc_bregman_cov_features.err # error log filename; refer to Slurm filename patterns for replacement symbols
 #SBATCH --nodelist=dizzy
 #SBATCH --mail-type=ALL # send email for all job milestones
 #SBATCH --mail-user=dsujono@uci.edu # use this email address

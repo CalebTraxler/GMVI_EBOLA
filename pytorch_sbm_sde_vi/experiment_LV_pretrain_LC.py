@@ -173,10 +173,10 @@ def prior_stats(model, theta, num_samples):
 
 def extract_prior_features(model, theta, num_samples):
     loc, cov = prior_stats(model, theta, num_samples) # (B, T, D), (B, T, D, D)
-    B, T, D = loc.shape
-    precision = torch.linalg.inv(cov)      # (B, T, D, D)
-    unc_precision = nat_to_unc(precision)  # (B, T, D, D)
-    features = torch.cat((loc.reshape((B, T, -1)), unc_precision.reshape(B, T, -1)), dim=-1) # (batch_size, T, num_features)
+    #B, T, D = loc.shape
+    #precision = torch.linalg.inv(cov)      # (B, T, D, D)
+    #unc_precision = nat_to_unc(precision)  # (B, T, D, D)
+    features = torch.cat((loc.reshape((B, T, -1)), cov.reshape(B, T, -1)), dim=-1) # (batch_size, T, num_features)
     assert features.shape == (B, T, D+D**2)
     return features
 
@@ -316,7 +316,7 @@ def main():
     init_file_cov = '{}/cov_clusters_bregman.pt'.format(in_dir)
 
     # Output files
-    out_dir = 'results/sim/LV_SP_dt0-2_encode_theta/pretrain_lc_kmeans'
+    out_dir = 'results/sim/LV_SP_dt0-2_encode_theta/pretrain_lc_bregman_cov_features'
     out_file = '{}/out.pt'.format(out_dir)
 
     # Create output dir if doesn't yet exist
