@@ -5,9 +5,9 @@
 #SBATCH --mem=64000 # request 64 GB of RAM
 #SBATCH --time=3-0 # A time limit of zero requests that no time limit be imposed. Acceptable time formats include "minutes", "minutes:seconds", "hours:minutes:seconds", "days-hours", "days-hours:minutes" and "days-hours:minutes:seconds".
 #SBATCH --partition=liv.p # specify gpu partition
-#SBATCH --job-name=encode_theta_test # job name
-#SBATCH --output=/home/dsujono/Projects/semi_amortized_smoothing/pytorch_sbm_sde_vi/logs/encode_theta_test.out # output filename
-#SBATCH --error=/home/dsujono/Projects/semi_amortized_smoothing/pytorch_sbm_sde_vi/logs/encode_theta_test.err # error log filename; refer to Slurm filename patterns for replacement symbols
+#SBATCH --job-name=semi_amortized # job name
+#SBATCH --output=/home/dsujono/Projects/semi_amortized_smoothing/pytorch_sbm_sde_vi/logs/semi_amortized_enc_theta.out # output filename
+#SBATCH --error=/home/dsujono/Projects/semi_amortized_smoothing/pytorch_sbm_sde_vi/logs/semi_amortized_enc_theta.err # error log filename; refer to Slurm filename patterns for replacement symbols
 #SBATCH --nodelist=bird
 #SBATCH --mail-type=ALL # send email for all job milestones
 #SBATCH --mail-user=dsujono@uci.edu # use this email address
