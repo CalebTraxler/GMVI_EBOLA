@@ -142,7 +142,7 @@ def custom_init_(tensor, vals):
 def prior_stats(model, theta, num_samples):
     batch_size, param_dim = theta.shape
     state_dim, T = model.state_dim, model.N
-    theta_tmp = (theta * torch.ones((num_samples, 1, 1))).reshape((-1, param_dim)) # (num_samples * batch_size, param_dim)
+    theta_tmp = (theta * torch.ones((num_samples, 1, 1), device=model.device)).reshape((-1, param_dim)) # (num_samples * batch_size, param_dim)
     _, x = model.sample(num_samples * batch_size, theta_tmp)
     x = x.reshape((num_samples, batch_size, T, state_dim))   # (num_samples, batch_size, T, D)
     prior_loc = torch.mean(x, 0)                             # (batch_size, T, D)    
