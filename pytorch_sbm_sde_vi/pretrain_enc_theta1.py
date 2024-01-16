@@ -39,7 +39,7 @@ class Network(nn.Module):
 
     def obs_log_prob(self, theta, x, y, y_idx):
         batch_size, num_obs = y_idx.shape
-        batch_idx = torch.arange(batch_size, dtype=torch.int).unsqueeze(-1) * torch.ones(num_obs, dtype=torch.int, device=self.model.device)
+        batch_idx = torch.arange(batch_size, dtype=torch.int, device=self.model.device).unsqueeze(-1) * torch.ones(num_obs, dtype=torch.int, device=self.model.device)
         loc = x[..., batch_idx, y_idx, :]
 
         theta_obs = theta[..., -1].reshape(-1, 1, 1) #* torch.ones((1, T, 1))
@@ -138,7 +138,7 @@ class MultivariateGaussianNetworkLC(Network):
 
         # Lambda = Lambda_x + Lambda_y
         lambda_post = lambda_prior * torch.ones([], device=self.model.device) # (batch_size, T, D, D)
-        row_idx = torch.arange(B, dtype=torch.int).unsqueeze(-1) * torch.ones(num_obs, dtype=torch.int, device=self.model.device) # (batch_size, num_obs)
+        row_idx = torch.arange(B, dtype=torch.int, device=self.model.device).unsqueeze(-1) * torch.ones(num_obs, dtype=torch.int, device=self.model.device) # (batch_size, num_obs)
         lambda_post[row_idx, obs_idx] += lambda_obs
         #assert torch.allclose(chol_lambda_prior_out1, chol_lambda_prior_out)
         
