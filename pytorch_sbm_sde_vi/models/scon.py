@@ -33,6 +33,7 @@ class SCON(Model):
         self.i_D = self.calc_i_D()
         self.temps = self.calc_temps()
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self.to(device)
 
     def calc_temps(self):
         '''
@@ -183,9 +184,9 @@ class SCON(Model):
             y = p_y.sample()
             y_idx = torch.arange(0, self.N, self.obs_every) * torch.ones((num_samples, 1), dtype=int) # (num_samples, num_obs)
             assert  y.shape == (num_samples, num_obs, self.obs_dim)
-            return theta, x, y, y_idx
+            return theta.to(self.device), x.to(self.device), y.to(self.device), y_idx.to(self.device)
         else:
-            return theta, x # (batch_size, T, state_dim)
+            return theta.to(self.device), x.to(self.device) # (batch_size, T, state_dim)
 
     """
     def calc_k(self, theta, temps):
