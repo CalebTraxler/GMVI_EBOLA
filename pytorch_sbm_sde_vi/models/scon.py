@@ -101,7 +101,6 @@ class SCON(Model):
 
     def calc_params(self, theta):
         # Apply temperature-dependent transformation to k_*_ref
-        print(theta['k_S_ref'].get_device(), self.temps.get_device(), theta['Ea_S'].get_device(), self.temp_ref)
         k_S = arrhenius_temp_dep(theta['k_S_ref'], self.temps, theta['Ea_S'], self.temp_ref) # (B, N)
         k_D = arrhenius_temp_dep(theta['k_D_ref'], self.temps, theta['Ea_D'], self.temp_ref) # (B, N)
         k_M = arrhenius_temp_dep(theta['k_M_ref'], self.temps, theta['Ea_M'], self.temp_ref) # (B, N)
@@ -110,7 +109,6 @@ class SCON(Model):
         # Drift params
         A0 = torch.stack([-k_S, theta['a_DS'] * k_D, theta['a_M'] * theta['a_MSC'] * k_M])
         A1 = torch.stack([theta['a_SD'] * k_S, -(theta['u_M'] + k_D), theta['a_M'] * (1 - theta['a_MSC']) * k_M])
-        print(theta['u_M'].get_device(), self.temps.get_device())
         A2 = torch.stack([torch.zeros((num_samples, self.N), device=self.device), torch.ones(self.N, device=self.device) * theta['u_M'], -k_M])
         weight_alpha = torch.stack([A0, A1, A2]).permute((2, 3, 0, 1)) # (B, N, 3, 3)
         bias_alpha = torch.stack([self.i_S, self.i_D, torch.zeros(self.N, device=self.device)]).T # (B, N, 3)
