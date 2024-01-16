@@ -109,6 +109,7 @@ class SCON(Model):
         # Drift params
         A0 = torch.stack([-k_S, theta['a_DS'] * k_D, theta['a_M'] * theta['a_MSC'] * k_M])
         A1 = torch.stack([theta['a_SD'] * k_S, -(theta['u_M'] + k_D), theta['a_M'] * (1 - theta['a_MSC']) * k_M])
+        print(theta['u_M'].get_device(), self.temps.get_device())
         A2 = torch.stack([torch.zeros((num_samples, self.N), device=self.device), torch.ones(self.N, device=self.device) * theta['u_M'], -k_M])
         weight_alpha = torch.stack([A0, A1, A2]).permute((2, 3, 0, 1)) # (B, N, 3, 3)
         bias_alpha = torch.stack([self.i_S, self.i_D, torch.zeros(self.N, device=self.device)]).T # (B, N, 3)
@@ -155,13 +156,13 @@ class SCON(Model):
     def sample(self, num_samples, theta=None, obs=False):
         # Sample theta
         if theta is None:
-            theta = self.p_theta.sample((num_samples, )) # (num_samples, num_params)
+            theta = self.p_theta.sample((num_samples, )).to(self.device) # (num_samples, num_params)
         theta_dict = {self.param_names[i]: theta[:, i].unsqueeze(-1) for i in range(len(self.param_names))}
         weight_alpha, bias_alpha, weight_beta, bias_beta, weight_obs = self.calc_params(theta_dict)
 
         # Sample x_0
-        x = torch.zeros((num_samples, self.N, self.state_dim))
-        x_prev = self.p_x0.sample((num_samples, ))
+        x = torch.zeros((num_samples, self.N, self.state_dim), device=self.device)
+        x_prev = self.p_x0.sample((num_samples, )).to(self.device)
         x[:, 0, :] = x_prev
 
         # Sample x_t
@@ -171,7 +172,7 @@ class SCON(Model):
             loc = x_prev + alpha*self.dt
             scale = torch.sqrt(beta*self.dt)
             p_x = TruncatedNormal(loc=loc, scale=scale, a=0, b=float('inf'))
-            x_prev = p_x.sample()
+            x_prev = p_x.sample().to(self.device)
             x[:, t, :] = x_prev
 
         # Sample y
@@ -181,8 +182,8 @@ class SCON(Model):
             scale_y = self.obs_error_scale * loc_y.mean((0, 1))
             assert loc_y.shape == (num_samples, num_obs, self.obs_dim) and scale_y.shape == (self.obs_dim, )
             p_y = D.normal.Normal(loc=loc_y, scale=scale_y) # (num_samples, num_obs, obs_dim)
-            y = p_y.sample()
-            y_idx = torch.arange(0, self.N, self.obs_every) * torch.ones((num_samples, 1), dtype=int) # (num_samples, num_obs)
+            y = p_y.sample().to(self.device)
+            y_idx = torch.arange(0, self.N, self.obs_every) * torch.ones((num_samples, 1), dtype=int, device=self.device) # (num_samples, num_obs)
             assert  y.shape == (num_samples, num_obs, self.obs_dim)
             return theta.to(self.device), x.to(self.device), y.to(self.device), y_idx.to(self.device)
         else:
