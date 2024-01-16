@@ -101,6 +101,7 @@ class SCON(Model):
 
     def calc_params(self, theta):
         # Apply temperature-dependent transformation to k_*_ref
+        print(theta['k_S_ref'].get_device(), self.temps.get_device(), theta['Ea_S'].get_device(), self.temp_ref.get_device())
         k_S = arrhenius_temp_dep(theta['k_S_ref'], self.temps, theta['Ea_S'], self.temp_ref) # (B, N)
         k_D = arrhenius_temp_dep(theta['k_D_ref'], self.temps, theta['Ea_D'], self.temp_ref) # (B, N)
         k_M = arrhenius_temp_dep(theta['k_M_ref'], self.temps, theta['Ea_M'], self.temp_ref) # (B, N)
