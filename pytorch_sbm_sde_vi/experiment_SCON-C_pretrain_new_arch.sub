@@ -19,4 +19,4 @@ conda activate gpu_env
 
 cd ~/Projects/semi_amortized_smoothing/pytorch_sbm_sde_vi
 
-python3 experiment_LV_pretrain_LC.py
+python3 experiment_SCON-C_pretrain_new_arch.py
