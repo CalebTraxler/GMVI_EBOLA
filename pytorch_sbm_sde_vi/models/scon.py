@@ -33,7 +33,7 @@ class SCON(Model):
         self.i_D = self.calc_i_D()
         self.temps = self.calc_temps()
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        self.to(device)
+        self.to(self.device)
 
     def calc_temps(self):
         '''
