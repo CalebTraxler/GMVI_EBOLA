@@ -39,7 +39,7 @@ class Network(nn.Module):
 
     def obs_log_prob(self, theta, x, y, y_idx):
         batch_size, num_obs = y_idx.shape
-        batch_idx = torch.arange(batch_size, dtype=torch.int).unsqueeze(-1) * torch.ones(num_obs, dtype=torch.int, device=model.device)
+        batch_idx = torch.arange(batch_size, dtype=torch.int).unsqueeze(-1) * torch.ones(num_obs, dtype=torch.int, device=self.model.device)
         loc = x[..., batch_idx, y_idx, :]
 
         theta_obs = theta[..., -1].reshape(-1, 1, 1) #* torch.ones((1, T, 1))
@@ -137,8 +137,8 @@ class MultivariateGaussianNetworkLC(Network):
         lambda_obs = self.unc_to_nat(chol_lambda_obs)
 
         # Lambda = Lambda_x + Lambda_y
-        lambda_post = lambda_prior * torch.ones([], device=model.device) # (batch_size, T, D, D)
-        row_idx = torch.arange(B, dtype=torch.int).unsqueeze(-1) * torch.ones(num_obs, dtype=torch.int, device=model.device) # (batch_size, num_obs)
+        lambda_post = lambda_prior * torch.ones([], device=self.model.device) # (batch_size, T, D, D)
+        row_idx = torch.arange(B, dtype=torch.int).unsqueeze(-1) * torch.ones(num_obs, dtype=torch.int, device=self.model.device) # (batch_size, num_obs)
         lambda_post[row_idx, obs_idx] += lambda_obs
         #assert torch.allclose(chol_lambda_prior_out1, chol_lambda_prior_out)
         
@@ -159,7 +159,7 @@ class MultivariateGaussianNetworkLC(Network):
 
         # eta = Lambda_x mu_x + Lambda_y mu_y
         #eta_post = eta_prior + eta_obs
-        eta_post = eta_prior * torch.ones((B, 1, 1), device=model.device) # (B, T, D)
+        eta_post = eta_prior * torch.ones((B, 1, 1), device=self.model.device) # (B, T, D)
         eta_post[row_idx, obs_idx] += eta_obs        # (B, num_obs, D)
         loc_post = torch.linalg.solve(lambda_post, eta_post)
 
