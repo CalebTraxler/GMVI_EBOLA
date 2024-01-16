@@ -199,7 +199,7 @@ def pretrain(model, lr, num_iters, batch_size, net_arch, net_init,
     torch.manual_seed(seed)
 
     # Init network
-    pretrain_net = network(model, net_arch, net_init, transform=None)
+    pretrain_net = network(model, net_arch, net_init, transform=None).to(model.device)
     pretrain_net_init = copy.deepcopy(pretrain_net)
 
     # Optimizer
