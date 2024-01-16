@@ -28,11 +28,11 @@ class SCON(Model):
         obs_dim = 4 if self.obs_CO2 else 3
         super().__init__(T, dt, state_dim=3, obs_dim=obs_dim, transform=IdentityTransform()) #SoftplusInvTransform(1.0)
 
-        self.times = torch.linspace(0, T, self.N)
-        self.i_S = self.calc_i_S()
-        self.i_D = self.calc_i_D()
-        self.temps = self.calc_temps()
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self.times = torch.linspace(0, T, self.N).to(self.device)
+        self.i_S = self.calc_i_S().to(self.device)
+        self.i_D = self.calc_i_D().to(self.device)
+        self.temps = self.calc_temps().to(self.device)
         self.to(self.device)
 
     def calc_temps(self):
