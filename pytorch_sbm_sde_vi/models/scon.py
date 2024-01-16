@@ -184,11 +184,11 @@ class SCON(Model):
             assert loc_y.shape == (num_samples, num_obs, self.obs_dim) and scale_y.shape == (self.obs_dim, )
             p_y = D.normal.Normal(loc=loc_y, scale=scale_y) # (num_samples, num_obs, obs_dim)
             y = p_y.sample().to(self.device)
-            y_idx = torch.arange(0, self.N, self.obs_every) * torch.ones((num_samples, 1), dtype=int, device=self.device) # (num_samples, num_obs)
+            y_idx = torch.arange(0, self.N, self.obs_every, device=self.device) * torch.ones((num_samples, 1), dtype=int, device=self.device) # (num_samples, num_obs)
             assert  y.shape == (num_samples, num_obs, self.obs_dim)
-            return theta.to(self.device), x.to(self.device), y.to(self.device), y_idx.to(self.device)
+            return theta, x, y, y_idx
         else:
-            return theta.to(self.device), x.to(self.device) # (batch_size, T, state_dim)
+            return theta, x # (batch_size, T, state_dim)
 
     """
     def calc_k(self, theta, temps):
