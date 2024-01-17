@@ -1,5 +1,6 @@
 #!/bin/bash
 
+#SBATCH --gres=gpu:1 
 #SBATCH --ntasks=1 # number of tasks per node
 #SBATCH --cpus-per-task=24 # number of cores the job needs
 #SBATCH --mem=64000 # request 64 GB of RAM
@@ -12,6 +13,7 @@
 #SBATCH --mail-type=ALL # send email for all job milestones
 #SBATCH --mail-user=dsujono@uci.edu # use this email address
 
+module load cuda/12.1
 source ~/anaconda3/etc/profile.d/conda.sh
 conda activate
 

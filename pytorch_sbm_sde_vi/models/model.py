@@ -18,6 +18,9 @@ class Model(nn.Module):
         #self.init_mean = None
         #self.init_stddev = None
 
+        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self.to(self.device)
+
     # Should load_data and load_theta be one function?
     def load_data(self, files): # self, obs_file, x0_file, init_file, theta_file
         obs_file, theta_file, x0_file, init_params_file = files
@@ -65,12 +68,12 @@ class Model(nn.Module):
         # x.shape == (batch_size, T, state_dim), theta.shape == (num_params, )
         alpha = self.alpha(x[..., :-1, :], theta)
         loc_x1 = x[..., :-1, :] + alpha * self.dt
-        loc_x0 = self.p_x0.loc * torch.ones((loc_x1.shape[0], 1, 1))
+        loc_x0 = self.p_x0.loc * torch.ones((loc_x1.shape[0], 1, 1), device=self.device)
         loc = torch.cat((loc_x0, loc_x1), dim=1)
 
         beta = self.beta(x[..., :-1, :], theta)
         cov_x1 = beta * self.dt
-        cov_x0 = self.p_x0.covariance_matrix * torch.ones((cov_x1.shape[0], 1, 1, 1))
+        cov_x0 = self.p_x0.covariance_matrix * torch.ones((cov_x1.shape[0], 1, 1, 1), device=self.device)
         cov = torch.cat((cov_x0, cov_x1), dim=1) #+ torch.eye(self.state_dim) * 1e-4
         
         x_base = D.multivariate_normal.MultivariateNormal(loc=loc, covariance_matrix=cov)
@@ -139,7 +142,7 @@ class Model(nn.Module):
             out.append(theta)
 
         # Generate latent states
-        x = torch.zeros((num_samples, self.N, self.state_dim))
+        x = torch.zeros((num_samples, self.N, self.state_dim), device=self.device)
         x_dist = D.transformed_distribution.TransformedDistribution(self.p_x0, self.transform)
         x_prev = x_dist.sample((num_samples, ))
         x[:, 0, :] = x_prev

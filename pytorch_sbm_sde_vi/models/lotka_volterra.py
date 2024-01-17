@@ -38,7 +38,7 @@ class LotkaVolterra(Model):
         # Obtain loc parameter
         if y_idx.ndim > 1:
             batch_size, num_obs = y_idx.shape
-            batch_idx = torch.arange(batch_size, dtype=torch.int).unsqueeze(-1) * torch.ones(num_obs, dtype=torch.int)
+            batch_idx = torch.arange(batch_size, dtype=torch.int, device=self.device).unsqueeze(-1) * torch.ones(num_obs, dtype=torch.int, device=self.device)
             loc = x[..., batch_idx, y_idx, :]
         else:
             loc = x[..., y_idx, :]

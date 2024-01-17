@@ -219,7 +219,7 @@ def train(device, model, amort_lr, infer_lr, amort_iters, infer_iters, batch_siz
     
     # Initialize posterior q(x)
     q_x = GaussMarkovCholeskyLC(model.N, model.state_dim, transform=ScaledSoftplusInvTransform(loc=1.0),
-                              net_arch=net_arch, net_init=net_init).to(device)
+                                net_arch=net_arch, net_init=net_init).to(device)
     
     # Save initial state of q(x)
     q_x_init = copy.deepcopy(q_x)
@@ -407,7 +407,7 @@ def main():
     out_file = '{}/out.pt'.format(out_dir)
 
     # Load input
-    y_dict_test = torch.load(data_file)
+    y_dict_test = None #torch.load(data_file)
     obs_rate, num_obs = y_dict_test['obs_rate'], y_dict_test['num_obs']
     p_theta = torch.load(p_theta_file)
     p_x0 = torch.load(x0_file)
