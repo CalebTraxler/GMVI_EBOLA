@@ -505,9 +505,9 @@ class GaussMarkovCholeskyLC(ADVI):
         return unconstrained_chol_diag, chol_off
 
     def weighted_sum(self, weights, vals):
-        # Take weighted sum (B, T, K), (K, T, D, D)
+        # Take weighted sum (B, T, K), (K, D, D)
         w = weights.unsqueeze(-1).unsqueeze(-1)        # (B, T, K, 1, 1)
-        v = vals.unsqueeze(0).permute(0, 2, 1, 3, 4)   # (1, T, K, D, D)
+        v = vals                                       # (K, D, D)
         out = (w * v).sum(-3)                          # (B, T, D, D)
         #print('lambda_diag', lambda_diag)
 
@@ -519,9 +519,10 @@ class GaussMarkovCholeskyLC(ADVI):
         if h_theta is not None:
             # Lambda_x
             lambda_prior_probs = self.chol_diag_prior_net(h_theta).reshape(batch_size, self.T, -1) # (batch_size, T, K)
-            lambda_diag_prior_vals, lambda_off_prior_vals = self.unc_to_nat(self.chol_diag_prior_vals, self.chol_off_prior_vals)
-            lambda_diag_prior = self.weighted_sum(lambda_prior_probs, lambda_diag_prior_vals)
-            lambda_off_prior = self.weighted_sum(lambda_prior_probs[:, :-1], lambda_off_prior_vals)
+            lambda_diag_prior_vals = torch.matmul(self.chol_diag_prior_vals, self.chol_diag_prior_vals.mT)       # (B, T, D, D)
+            chol_diag_prior_vals = torch.linalg.cholesky(self.weighted_sum(lambda_prior_probs, lambda_diag_prior_vals)) # (B, T, D, D)
+            chol_off_prior_vals = self.chol_off_prior_vals * torch.ones(batch_size, self.T - 1, 1, 1)            # (B, T, D, D)
+            lambda_diag_prior, lambda_off_prior = self.unc_to_nat(chol_diag_prior_vals, chol_off_prior_vals)
         else:
             raise NotImplementedError
         assert torch.all(constraints.positive_definite.check(lambda_diag_prior)) 
