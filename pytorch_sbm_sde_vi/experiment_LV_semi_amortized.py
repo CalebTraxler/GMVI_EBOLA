@@ -213,8 +213,8 @@ def train(device, model, amort_lr, infer_lr, amort_iters, infer_iters, batch_siz
     T, state_dim, obs_dim, dt = model.N, model.state_dim, model.obs_dim, model.dt
     torch.manual_seed(seed)
     print('seed', seed)
-    #print('net_init', net_init)
     print('device', device)
+    print('obs rate', obs_rate, 'num obs', num_obs)
     sys.stdout.flush()
     
     # Initialize posterior q(x)
@@ -407,7 +407,7 @@ def main():
     out_file = '{}/out.pt'.format(out_dir)
 
     # Load input
-    y_dict_test = None #torch.load(data_file)
+    y_dict_test = torch.load(data_file)
     obs_rate, num_obs = y_dict_test['obs_rate'], y_dict_test['num_obs']
     p_theta = torch.load(p_theta_file)
     p_x0 = torch.load(x0_file)
