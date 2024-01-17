@@ -138,7 +138,7 @@ class Model(nn.Module):
 
         out = []
         if theta is None:
-            theta = self.p_theta.sample((num_samples, ))
+            theta = self.p_theta.sample((num_samples, )).to(self.device)
             out.append(theta)
 
         # Generate latent states
@@ -179,6 +179,7 @@ class Model(nn.Module):
                 loc = x[i, y_idx, :]
                 sigma_y = theta_obs[i] if theta_obs.ndim > 0 else theta_obs
                 scale = sigma_y if self.fix_obs_scale else loc * sigma_y
+                print(loc.get_device(), scale.get_device())
                 p_y = D.normal.Normal(loc=loc, scale=scale)
                 y.append(p_y.sample()) # (num_obs, obs_dim)
             out.extend([y, obs_idx])

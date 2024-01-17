@@ -411,7 +411,7 @@ def main():
     obs_rate, num_obs = y_dict_test['obs_rate'], y_dict_test['num_obs']
     p_theta = torch.load(p_theta_file)
     p_x0 = torch.load(x0_file)
-    pretrain = torch.load(init_file)['net']
+    pretrain = torch.load(init_file)['net'].to(device)
     model.p_theta = p_theta
     model.p_x0 = p_x0
     model.fix_obs_scale = True
