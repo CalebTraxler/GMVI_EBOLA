@@ -124,7 +124,8 @@ def cholesky(x):
 def get_prior_features1(model, theta, num_samples):
     batch_size, param_dim = theta.shape
     state_dim, T = model.state_dim, model.N
-    theta_tmp = (theta * torch.ones((num_samples, 1, 1))).reshape((-1, param_dim))                            # (num_samples * batch_size, param_dim)
+    device = theta.get_device()
+    theta_tmp = (theta * torch.ones((num_samples, 1, 1), device=device)).reshape((-1, param_dim))                            # (num_samples * batch_size, param_dim)
     x = model.sample(num_samples * batch_size, theta_tmp)[0].reshape((num_samples, batch_size, T, state_dim)) # (num_samples, batch_size, T, D)
     
     # Prior mean
@@ -156,7 +157,8 @@ def get_prior_features1(model, theta, num_samples):
 def prior_stats(model, theta, num_samples):
     batch_size, param_dim = theta.shape
     state_dim, T = model.state_dim, model.N
-    theta_tmp = (theta * torch.ones((num_samples, 1, 1))).reshape((-1, param_dim)) # (num_samples * batch_size, param_dim)
+    device = theta.get_device()
+    theta_tmp = (theta * torch.ones((num_samples, 1, 1), device=device)).reshape((-1, param_dim)) # (num_samples * batch_size, param_dim)
     x = model.sample(num_samples * batch_size, theta_tmp)[0].reshape((num_samples, batch_size, T, state_dim)) # (num_samples, batch_size, T, D)
     prior_loc = torch.mean(x, 0)                             # (batch_size, T, D)    
     batched_cov = torch.vmap(torch.cov)                      # (batch_size * T, D, num_samples) -> (batch_size * T, D, D)
@@ -175,7 +177,8 @@ def get_prior_features(model, theta, num_samples):
 
 def get_obs_features(y, theta):
     batch_size, num_obs, state_dim = y.shape
-    sigma = theta[..., -1].reshape((-1, 1, 1)) * torch.ones((batch_size, num_obs, 1))  # (batch_size, num_obs, 1)
+    device = theta.get_device()
+    sigma = theta[..., -1].reshape((-1, 1, 1)) * torch.ones((batch_size, num_obs, 1), device=device)  # (batch_size, num_obs, 1)
     unc_precision = SoftplusTransform().inv(1.0 / sigma)
     features = torch.cat((y, unc_precision), dim=-1)                # (batch_size, num_obs, num_features)
     assert features.shape == (batch_size, num_obs, state_dim + 1)
