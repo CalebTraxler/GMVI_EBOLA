@@ -382,7 +382,7 @@ def main():
     c = 1.0
     K = 16
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model = LotkaVolterra(T, dt, c).to(device)
+    model = LotkaVolterra(T, dt, c)
 
     # Training parameters
     seed = 100

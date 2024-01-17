@@ -144,14 +144,14 @@ class Model(nn.Module):
         # Generate latent states
         x = torch.zeros((num_samples, self.N, self.state_dim), device=self.device)
         x_dist = D.transformed_distribution.TransformedDistribution(self.p_x0, self.transform)
-        x_prev = x_dist.sample((num_samples, ))
+        x_prev = x_dist.sample((num_samples, )).to(self.device)
         x[:, 0, :] = x_prev
         for t in range(1, self.N):
             loc = x_prev + self.alpha(x_prev, theta) * self.dt
             cov = self.beta(x_prev, theta) * self.dt
             x_base = D.multivariate_normal.MultivariateNormal(loc=loc, covariance_matrix=cov)
             x_dist = D.transformed_distribution.TransformedDistribution(x_base, self.transform)
-            x_prev = x_dist.sample()
+            x_prev = x_dist.sample().to(self.device)
             x[:, t, :] = x_prev
         out.append(x)
 
@@ -159,7 +159,7 @@ class Model(nn.Module):
         if obs_rate is not None:
             # Generate observation times ~ Poisson
             dist = D.poisson.Poisson(torch.tensor(obs_rate))
-            tmp = dist.sample((num_samples, self.T)).cumsum(dim=-1)
+            tmp = dist.sample((num_samples, self.T)).cumsum(dim=-1).to(self.device)
             obs_times = [row[row < self.T].unique() for row in tmp]
             obs_idx = [(row / self.dt).long() for row in obs_times]
             #print(samples, tmp, self.obs_times, self.obs_idx)
@@ -181,7 +181,7 @@ class Model(nn.Module):
                 scale = sigma_y if self.fix_obs_scale else loc * sigma_y
                 print(loc.get_device(), scale.get_device())
                 p_y = D.normal.Normal(loc=loc, scale=scale)
-                y.append(p_y.sample()) # (num_obs, obs_dim)
+                y.append(p_y.sample().to(self.device)) # (num_obs, obs_dim)
             out.extend([y, obs_idx])
         
         return out  # (num_samples, T, state_dim)
