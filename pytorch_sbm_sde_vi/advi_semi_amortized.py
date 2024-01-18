@@ -66,6 +66,8 @@ class ADVI(nn.Module):
     def __init__(self, transform=None):
         super().__init__()
         self.transform = transform if transform else IdentityTransform()
+        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self.to(self.device)
     
     def forward(self, batch_size):
         # Instantiate current variational distribution
@@ -463,10 +465,10 @@ class GaussMarkovCholeskyLC(ADVI):
         # Calculate Lambda
         if chol_off is None:
             lambda_diag = torch.matmul(chol_diag, chol_diag.mT)
-            lambda_off = torch.zeros_like(lambda_diag)
+            lambda_off = torch.zeros_like(lambda_diag, device=self.device)
         else:
             # chol_diag.shape == (batch_size, T, D, D) or (T, D, D)
-            zeros = torch.zeros_like(chol_off[..., 0, :, :]).unsqueeze(-3)
+            zeros = torch.zeros_like(chol_off[..., 0, :, :], device=self.device).unsqueeze(-3)
             tmp = torch.cat((zeros, torch.matmul(chol_off, chol_off.mT)), dim=-3)
             lambda_diag = torch.matmul(chol_diag, chol_diag.mT) + tmp # (T, state_dim, state_dim)
             lambda_off = torch.matmul(chol_off, chol_diag[..., :-1, :, :].mT) # (T-1, state_dim, state_dim)
@@ -521,7 +523,7 @@ class GaussMarkovCholeskyLC(ADVI):
             lambda_prior_probs = self.chol_diag_prior_net(h_theta).reshape(batch_size, self.T, -1) # (batch_size, T, K)
             lambda_diag_prior_vals = torch.matmul(self.chol_diag_prior_vals, self.chol_diag_prior_vals.mT)       # (B, T, D, D)
             chol_diag_prior_vals = torch.linalg.cholesky(self.weighted_sum(lambda_prior_probs, lambda_diag_prior_vals)) # (B, T, D, D)
-            chol_off_prior_vals = self.chol_off_prior_vals * torch.ones(batch_size, self.T - 1, 1, 1)            # (B, T, D, D)
+            chol_off_prior_vals = self.chol_off_prior_vals * torch.ones(batch_size, self.T - 1, 1, 1, device=self.device)            # (B, T, D, D)
             lambda_diag_prior, lambda_off_prior = self.unc_to_nat(chol_diag_prior_vals, chol_off_prior_vals)
         else:
             raise NotImplementedError
@@ -533,9 +535,9 @@ class GaussMarkovCholeskyLC(ADVI):
         assert torch.all(constraints.positive_definite.check(lambda_diag_obs)) # check PD
 
         # Lambda = Cholesky_inv(diag_x, off_x) + Cholesky_inv(diag_y)
-        lambda_diag_post = lambda_diag_prior * torch.ones((batch_size, 1, 1, 1)) # (batch_size, T, D, D)
-        lambda_off_post = lambda_off_prior * torch.ones((batch_size, 1, 1, 1))   # (batch_size, T - 1, D, D)
-        row_idx = torch.arange(batch_size, dtype=torch.int).unsqueeze(-1) * torch.ones(num_obs, dtype=torch.int) # (batch_size, num_obs)
+        lambda_diag_post = lambda_diag_prior * torch.ones((batch_size, 1, 1, 1), device=self.device) # (batch_size, T, D, D)
+        lambda_off_post = lambda_off_prior * torch.ones((batch_size, 1, 1, 1), device=self.device)   # (batch_size, T - 1, D, D)
+        row_idx = torch.arange(batch_size, dtype=torch.int, device=self.device).unsqueeze(-1) * torch.ones(num_obs, dtype=torch.int, device=self.device) # (batch_size, num_obs)
         lambda_diag_post[row_idx, obs_idx] += lambda_diag_obs
         assert torch.all(constraints.positive_definite.check(lambda_diag_post))
 
@@ -556,7 +558,7 @@ class GaussMarkovCholeskyLC(ADVI):
         eta_obs = (lambda_diag_obs @ loc_obs_out.unsqueeze(-1)).squeeze() # (batch_size, num_obs, state_dim)
         
         # eta = Lambda_x mu_x + Lambda_y mu_y
-        eta_post = eta_prior * torch.ones((batch_size, 1, 1)) # (batch_size, T, D)
+        eta_post = eta_prior * torch.ones((batch_size, 1, 1), device=self.device) # (batch_size, T, D)
         eta_post[row_idx, obs_idx] += eta_obs # (batch_size, num_obs, state_dim)
 
         return eta_post
@@ -652,7 +654,7 @@ class GaussMarkovCholeskyLC(ADVI):
         e_x_pair.retain_grad()
 
         # Compute entropy
-        entropy = big_H + 0.5 * self.state_dim * self.T * (1 + torch.log(2*np.pi*torch.ones([]))) # (batch_size, )
+        entropy = big_H + 0.5 * self.state_dim * self.T * (1 + torch.log(2*np.pi*torch.ones([], device=self.device))) # (batch_size, )
 
         # Return mean_params = (mu, e_x_sq, e_x_pair) and entropy
         return (e_x, e_x_sq, e_x_pair), (mu, sigma, sigma_pair), entropy
@@ -680,8 +682,8 @@ class GaussMarkovCholeskyLC(ADVI):
             eigvals = torch.linalg.eigh(sigma)[0]
             print('rsample sigma not PD, eigvals <= 0:', eigvals[eigvals <= 0], torch.allclose(sigma, sigma.mT))
 
-        dist = self.dist(loc=0.0, scale=torch.ones(batch_size, self.T, self.state_dim)) # _standard_normal
-        base = dist.sample((num_samples, ))         # (num_samples, batch_size, T, D)
+        dist = self.dist(loc=0.0, scale=torch.ones(batch_size, self.T, self.state_dim, device=self.device)) # _standard_normal
+        base = dist.sample((num_samples, )).to(self.device)         # (num_samples, batch_size, T, D)
         sample = (cholesky(sigma[:, -1]) @ base[:, :, -1].unsqueeze(-1)).squeeze(-1) # (num_samples, batch_size, D)
         sample_list = [sample]                      # (T, )
         for t in range(self.T - 2, -1, -1):

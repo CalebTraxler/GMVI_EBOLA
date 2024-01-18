@@ -7,6 +7,7 @@ from advi_semi_amortized import GaussMarkovCholeskyLC
 from models import LotkaVolterra
 from transform import *
 
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 torch.set_default_dtype(torch.float64)
 
 """
@@ -124,7 +125,7 @@ def cholesky(x):
 def get_prior_features1(model, theta, num_samples):
     batch_size, param_dim = theta.shape
     state_dim, T = model.state_dim, model.N
-    device = theta.get_device()
+    #device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     theta_tmp = (theta * torch.ones((num_samples, 1, 1), device=device)).reshape((-1, param_dim))                            # (num_samples * batch_size, param_dim)
     x = model.sample(num_samples * batch_size, theta_tmp)[0].reshape((num_samples, batch_size, T, state_dim)) # (num_samples, batch_size, T, D)
     
@@ -157,7 +158,7 @@ def get_prior_features1(model, theta, num_samples):
 def prior_stats(model, theta, num_samples):
     batch_size, param_dim = theta.shape
     state_dim, T = model.state_dim, model.N
-    device = theta.get_device()
+    #device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     theta_tmp = (theta * torch.ones((num_samples, 1, 1), device=device)).reshape((-1, param_dim)) # (num_samples * batch_size, param_dim)
     x = model.sample(num_samples * batch_size, theta_tmp)[0].reshape((num_samples, batch_size, T, state_dim)) # (num_samples, batch_size, T, D)
     prior_loc = torch.mean(x, 0)                             # (batch_size, T, D)    
@@ -177,7 +178,7 @@ def get_prior_features(model, theta, num_samples):
 
 def get_obs_features(y, theta):
     batch_size, num_obs, state_dim = y.shape
-    device = theta.get_device()
+    #device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     sigma = theta[..., -1].reshape((-1, 1, 1)) * torch.ones((batch_size, num_obs, 1), device=device)  # (batch_size, num_obs, 1)
     unc_precision = SoftplusTransform().inv(1.0 / sigma)
     features = torch.cat((y, unc_precision), dim=-1)                # (batch_size, num_obs, num_features)
@@ -222,7 +223,7 @@ def train(device, model, amort_lr, infer_lr, amort_iters, infer_iters, batch_siz
     
     # Initialize posterior q(x)
     q_x = GaussMarkovCholeskyLC(model.N, model.state_dim, transform=ScaledSoftplusInvTransform(loc=1.0),
-                                net_arch=net_arch, net_init=net_init).to(device)
+                                net_arch=net_arch, net_init=net_init)
     
     # Save initial state of q(x)
     q_x_init = copy.deepcopy(q_x)
@@ -383,8 +384,6 @@ def main():
     T = 30
     dt = 0.2
     c = 1.0
-    K = 16
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = LotkaVolterra(T, dt, c)
 
     # Training parameters
@@ -397,6 +396,7 @@ def main():
     infer_iters = 20
     num_samples = 20
     print_every = amort_iters//10
+    K = 16
 
     # Input files
     in_dir = 'data/sim/LV_SP_dt0-2_encode_theta'
