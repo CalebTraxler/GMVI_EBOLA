@@ -448,7 +448,7 @@ def main():
     chol_diag_prior_net_init = {'net_init': pretrain.chol_lambda_prior_net}
     chol_diag_prior_vals_init = {'val_init': pretrain.chol_lambda_prior_vals} # (K, D, D)
     #chol_off_prior_vals_init = {'val_init': torch.zeros(K, model.N - 1, model.state_dim, model.state_dim)} # (K, T-1, D, D) torch.normal(, 0.01)
-    chol_off_prior_vals_init = {'val_init': torch.normal(torch.zeros(model.state_dim, model.state_dim), 1e-3)} # (D, D)
+    chol_off_prior_vals_init = {'val_init': torch.normal(torch.zeros(model.state_dim, model.state_dim, device=device), 1e-3)} # (D, D)
 
     # Observation network init (pretrained)
     net_obs_init = {'net_init': pretrain.net_obs}
