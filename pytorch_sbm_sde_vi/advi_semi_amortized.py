@@ -8,6 +8,8 @@ import numpy as np
 from modules import *
 from transform import *
 
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
 def cholesky(x):
     x = (x + x.mT) / 2.0
     try:
@@ -19,12 +21,12 @@ def cholesky(x):
 
 def trid_matmul(diag, off, x):
     #print(diag.shape, off.shape, x.shape)
-    zero_off = torch.cat((torch.zeros(1), off))
-    off_zero = torch.cat((off, torch.zeros(1)))
+    zero_off = torch.cat((torch.zeros(1, device=device), off))
+    off_zero = torch.cat((off, torch.zeros(1, device=device)))
     tmp_left = torch.stack((zero_off, diag, off_zero), dim=-1) # (T, 3)
 
-    zero_x = torch.cat((torch.zeros(1), x[:-1]))
-    x_zero = torch.cat((x[1:], torch.zeros(1)))
+    zero_x = torch.cat((torch.zeros(1, device=device), x[:-1]))
+    x_zero = torch.cat((x[1:], torch.zeros(1, device=device)))
     #tmp_right = torch.tensor([[i, j, k] for i, j, k in zip(zero_x, x, x_zero)])
     tmp_right = torch.stack((zero_x, x, x_zero), dim=-1)
 
@@ -33,12 +35,12 @@ def trid_matmul(diag, off, x):
 def block_trid_matmul(diag, off, x): # (T, D, D), (T-1, D, D), (T, D) => (T, D)
     # Dense: (TD, TD) x (TD, ) => (TD, )
     _, state_dim = x.shape
-    zero_off = torch.cat((torch.zeros((1, state_dim, state_dim)), off), dim=0) # (T, D, D)
-    off_zero = torch.cat((off.mT, torch.zeros((1, state_dim, state_dim))), dim=0) # (T, D, D)
+    zero_off = torch.cat((torch.zeros((1, state_dim, state_dim), device=device), off), dim=0) # (T, D, D)
+    off_zero = torch.cat((off.mT, torch.zeros((1, state_dim, state_dim), device=device)), dim=0) # (T, D, D)
     tmp_left = torch.cat((zero_off, diag, off_zero), dim=-1) # (T, D, 3D)
 
-    zero_x = torch.cat((torch.zeros((1, state_dim)), x[:-1]), dim=0) # (T, D)
-    x_zero = torch.cat((x[1:], torch.zeros((1, state_dim)))) # (T, D)
+    zero_x = torch.cat((torch.zeros((1, state_dim), device=device), x[:-1]), dim=0) # (T, D)
+    x_zero = torch.cat((x[1:], torch.zeros((1, state_dim), device=device))) # (T, D)
     tmp_right = torch.cat((zero_x, x, x_zero), dim=-1) # (T, 3D)
 
     return (tmp_left @ tmp_right.unsqueeze(-1)).squeeze()
@@ -50,7 +52,7 @@ def block_trid_matmul1(diag, off, x, upper=True):
 
 def vec_to_trid(diag, off, upper=False): # off must be block *lower* off diagonal
     T, state_dim, _ = diag.shape
-    trid = torch.zeros((T*state_dim, T*state_dim))
+    trid = torch.zeros((T*state_dim, T*state_dim), device=device)
     
     for t in range(T):
         i = t * state_dim
@@ -139,10 +141,10 @@ class GaussMarkovCholesky(ADVI):
         # Calculate Lambda
         if chol_off is None:
             lambda_diag = torch.matmul(chol_diag, chol_diag.mT)
-            lambda_off = torch.zeros_like(lambda_diag)
+            lambda_off = torch.zeros_like(lambda_diag, device=self.device)
         else:
             # chol_diag.shape == (batch_size, T, D, D) or (T, D, D)
-            zeros = torch.zeros_like(chol_off[..., 0, :, :]).unsqueeze(-3)
+            zeros = torch.zeros_like(chol_off[..., 0, :, :], device=self.device).unsqueeze(-3)
             tmp = torch.cat((zeros, torch.matmul(chol_off, chol_off.mT)), dim=-3)
             lambda_diag = torch.matmul(chol_diag, chol_diag.mT) + tmp # (T, state_dim, state_dim)
             lambda_off = torch.matmul(chol_off, chol_diag[..., :-1, :, :].mT) # (T-1, state_dim, state_dim)
@@ -196,9 +198,9 @@ class GaussMarkovCholesky(ADVI):
         lambda_diag_obs, _ = self.unc_to_nat(chol_diag_obs_out) # (batch_size, num_obs, state_dim, state_dim)
         
         # Lambda = Cholesky_inv(diag_x, off_x) + Cholesky_inv(diag_y)
-        lambda_diag_post = lambda_diag_prior * torch.ones((batch_size, 1, 1, 1)) # (batch_size, T, D, D)
-        lambda_off_post = lambda_off_prior * torch.ones((batch_size, 1, 1, 1))   # (batch_size, T - 1, D, D)
-        row_idx = torch.arange(batch_size, dtype=torch.int).unsqueeze(-1) * torch.ones(num_obs, dtype=torch.int) # (batch_size, num_obs)
+        lambda_diag_post = lambda_diag_prior * torch.ones((batch_size, 1, 1, 1), device=self.device) # (batch_size, T, D, D)
+        lambda_off_post = lambda_off_prior * torch.ones((batch_size, 1, 1, 1), device=self.device)   # (batch_size, T - 1, D, D)
+        row_idx = torch.arange(batch_size, dtype=torch.int, device=self.device).unsqueeze(-1) * torch.ones(num_obs, dtype=torch.int, device=self.device) # (batch_size, num_obs)
         lambda_diag_post[row_idx, obs_idx] += lambda_diag_obs
 
         return lambda_diag_post, lambda_off_post, (lambda_diag_prior, lambda_off_prior, lambda_diag_obs, row_idx)
@@ -218,7 +220,7 @@ class GaussMarkovCholesky(ADVI):
         eta_obs = (lambda_diag_obs @ loc_obs_out.unsqueeze(-1)).squeeze() # (batch_size, num_obs, state_dim)
         
         # eta = Lambda_x mu_x + Lambda_y mu_y
-        eta_post = eta_prior * torch.ones((batch_size, 1, 1)) # (batch_size, T, D)
+        eta_post = eta_prior * torch.ones((batch_size, 1, 1), device=self.device) # (batch_size, T, D)
         eta_post[row_idx, obs_idx] += eta_obs # (batch_size, num_obs, state_dim)
 
         return eta_post
@@ -313,7 +315,7 @@ class GaussMarkovCholesky(ADVI):
         e_x_pair.retain_grad()
 
         # Compute entropy
-        entropy = big_H + 0.5 * self.state_dim * self.T * (1 + torch.log(2*np.pi*torch.ones([]))) # (batch_size, )
+        entropy = big_H + 0.5 * self.state_dim * self.T * (1 + torch.log(2*np.pi*torch.ones([], device=self.device))) # (batch_size, )
 
         # Return mean_params = (mu, e_x_sq, e_x_pair) and entropy
         return (e_x, e_x_sq, e_x_pair), (mu, sigma, sigma_pair), entropy
@@ -341,8 +343,8 @@ class GaussMarkovCholesky(ADVI):
             eigvals = torch.linalg.eigh(sigma)[0]
             print('rsample sigma not PD, eigvals <= 0:', eigvals[eigvals <= 0], torch.allclose(sigma, sigma.mT))
 
-        dist = self.dist(loc=0.0, scale=torch.ones(batch_size, self.T, self.state_dim)) # _standard_normal
-        base = dist.sample((num_samples, ))         # (num_samples, batch_size, T, D)
+        dist = self.dist(loc=0.0, scale=torch.ones(batch_size, self.T, self.state_dim, device=self.device)) # _standard_normal
+        base = dist.sample((num_samples, )).to(self.device)         # (num_samples, batch_size, T, D)
         sample = (cholesky(sigma[:, -1]) @ base[:, :, -1].unsqueeze(-1)).squeeze(-1) # (num_samples, batch_size, D)
         sample_list = [sample]                      # (T, )
         for t in range(self.T - 2, -1, -1):
