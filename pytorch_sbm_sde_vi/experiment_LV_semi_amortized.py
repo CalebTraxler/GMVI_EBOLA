@@ -242,7 +242,7 @@ def train(device, model, amort_lr, infer_lr, amort_iters, infer_iters, batch_siz
     #                {'params': q_x.chol_diag_prior.parameters(), 'lr': amort_lr*0.1},
     #                {'params': q_x.chol_off_prior.parameters(), 'lr': amort_lr*0.1},
     #                {'params': q_x.chol_diag_obs.parameters(), 'lr': amort_lr*0.1}]
-    amort_optim = optim.Adam(q_x.parameters(), lr = amort_lr)
+    amort_optim = optim.Adagrad(q_x.parameters(), lr = amort_lr)
     
     # Load test sequences
     if y_dict_test is not None:
@@ -388,7 +388,7 @@ def main():
 
     # Training parameters
     seed = 100
-    amort_lr = 1e-4
+    amort_lr = 1e-3
     amort_iters = 1000
     batch_size = 100
     batch_size_prior = 500
@@ -406,7 +406,7 @@ def main():
     init_file = '{}/pretrain_lc_bregman_cov_features.pt'.format(in_dir)
 
     # Output files
-    out_dir = 'results/sim/LV_SP_dt0-2_encode_theta/test_lc_bregman'
+    out_dir = 'results/sim/LV_SP_dt0-2_encode_theta/semi_amortized_hi_lr'
     out_file = '{}/out.pt'.format(out_dir)
 
     # Load input

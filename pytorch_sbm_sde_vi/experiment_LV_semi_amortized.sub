@@ -15,7 +15,7 @@
 
 module load cuda/12.1
 source ~/anaconda3/etc/profile.d/conda.sh
-conda activate gpu_env
+conda activate
 
 cd ~/Projects/semi_amortized_smoothing/pytorch_sbm_sde_vi
 
