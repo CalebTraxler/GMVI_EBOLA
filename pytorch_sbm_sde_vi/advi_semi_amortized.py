@@ -674,6 +674,7 @@ class GaussMarkovCholeskyLC(ADVI):
             assert torch.allclose(sigma, sigma1, atol=1e-4), sigma1[~torch.isclose(sigma, sigma1)]
             assert torch.allclose(sigma_pair, sigma_pair1, atol=1e-4), sigma_pair1[~torch.isclose(sigma_pair, sigma_pair1)]
         except:
+            print('Mean params unpacked in rsample != mean params in expectation')
             return None, mean_params
 
         if not torch.all(torch.isfinite(mu)):

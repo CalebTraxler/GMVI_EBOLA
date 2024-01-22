@@ -53,7 +53,7 @@ class Model(nn.Module):
         beta = self.beta(x[..., :-1, :], theta)
         loc = x[..., :-1, :] + alpha * self.dt
         cov = beta * self.dt #+ torch.eye(self.state_dim) * 1e-4
-        x_base = D.multivariate_normal.MultivariateNormal(loc=loc, covariance_matrix=cov)
+        x_base = D.multivariate_normal.MultivariateNormal(loc=loc.to(self.device), covariance_matrix=cov.to(self.device))
         x_dist = D.transformed_distribution.TransformedDistribution(x_base, self.transform)
 
         # Compute log p(x|theta) = log p(x_1:T|x0, theta) + log p(x0|theta)
