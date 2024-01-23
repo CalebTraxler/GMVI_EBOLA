@@ -43,6 +43,7 @@ def train(device, model, amort_lr, infer_lr, amort_iters, infer_iters, batch_siz
     
     # Load test sequences
     if y_dict_test is not None:
+        theta_test = y_dict_test['theta'].to(device)
         y_test, y_test_idx = y_dict_test['y'].to(device), y_dict_test['y_idx'].to(device)
         
     # Create output dir if doesn't yet exist
@@ -58,7 +59,7 @@ def train(device, model, amort_lr, infer_lr, amort_iters, infer_iters, batch_siz
         # Check test loss
         if print_info and y_dict_test is not None:
             test_loss, test_loss_hist = \
-                infer(infer_lr, infer_iters, num_samples, q_x, model, theta, y_test, y_test_idx,
+                infer(infer_lr, infer_iters, num_samples, q_x, model, theta_test, y_test, y_test_idx,
                       nat_grad=nat_grad, seed=None, train_mode=False, batch_size_prior=batch_size_prior, print_info=print_info)
             losses_test.append(test_loss_hist)
             print('Test loss: {}'.format(test_loss.item()))

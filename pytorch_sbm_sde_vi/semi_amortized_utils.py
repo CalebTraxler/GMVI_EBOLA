@@ -223,7 +223,7 @@ def infer(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx,
             return None, (loss_hist, nat_params, mean_params)
         loss_hist.append(loss.item())
 
-        if jt%print_info == 0 and jt < infer_iters:
+        if print_info and jt%print_info == 0 and jt < infer_iters:
             print('Iterative refinement {} loss: {}'.format(jt, loss))
         
         if jt < infer_iters:
