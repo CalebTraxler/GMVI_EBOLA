@@ -89,10 +89,12 @@ def train(device, model, amort_lr, infer_lr, amort_iters, infer_iters, batch_siz
 
             return out
 
-        losses.append(loss_hist)
-
         if print_info:
             print('Train loss:', loss.item())
+
+        losses.append(loss_hist)
+
+        if it % print_every == 0:    
             print('Time elapsed', times[-1])
             
             if progress_dir is not None:
