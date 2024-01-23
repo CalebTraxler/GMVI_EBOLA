@@ -39,7 +39,7 @@ def train(device, model, amort_lr, infer_lr, amort_iters, infer_iters, batch_siz
     #                {'params': q_x.chol_diag_prior.parameters(), 'lr': amort_lr*0.1},
     #                {'params': q_x.chol_off_prior.parameters(), 'lr': amort_lr*0.1},
     #                {'params': q_x.chol_diag_obs.parameters(), 'lr': amort_lr*0.1}]
-    amort_optim = optim.Adam(q_x.parameters(), lr = amort_lr)
+    amort_optim = optim.Adam(q_x.parameters(), lr=amort_lr, foreach=False)
     
     # Load test sequences
     if y_dict_test is not None:
@@ -162,8 +162,8 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     y_dict_test = torch.load(data_file)
     obs_rate, num_obs = y_dict_test['obs_rate'], y_dict_test['num_obs']
-    p_theta = torch.load(p_theta_file)
-    p_x0 = torch.load(x0_file)
+    p_theta = torch.load(p_theta_file, map_location=device)
+    p_x0 = torch.load(x0_file, map_location=device)
     pretrain = torch.load(init_file)['net'].to(device)
     model.p_theta = p_theta
     model.p_x0 = p_x0
