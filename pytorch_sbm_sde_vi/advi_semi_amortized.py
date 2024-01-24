@@ -460,20 +460,22 @@ class GaussMarkovCholeskyLC(ADVI):
         self.chol_off = None
 
     # Maps unconstrained Cholesky of Lambda -> Lambda (or -0.5 Lambda, if neg_half is True) 
-    def unc_to_nat(self, unconstrained_chol_diag, chol_off=None, neg_half=False):
+    def unc_to_nat(self, chol_diag, chol_off=None, neg_half=False, unc_diag=True):
         # Transform diagonal blocks to their constrained values (i.e. lower Cholesky)
-        chol_diag = self.arg_transforms['chol_diag'](unconstrained_chol_diag)
+        if unc_diag:
+            chol_diag = self.arg_transforms['chol_diag'](chol_diag)
 
         # Calculate Lambda
         if chol_off is None:
             lambda_diag = torch.matmul(chol_diag, chol_diag.mT)
-            lambda_off = torch.zeros_like(lambda_diag, device=self.device)
+            lambda_off = None #torch.zeros_like(lambda_diag, device=self.device)
         else:
             # chol_diag.shape == (batch_size, T, D, D) or (T, D, D)
             zeros = torch.zeros_like(chol_off[..., 0, :, :], device=self.device).unsqueeze(-3)
             tmp = torch.cat((zeros, torch.matmul(chol_off, chol_off.mT)), dim=-3)
             lambda_diag = torch.matmul(chol_diag, chol_diag.mT) + tmp # (T, state_dim, state_dim)
             lambda_off = torch.matmul(chol_off, chol_diag[..., :-1, :, :].mT) # (T-1, state_dim, state_dim)
+        assert torch.all(constraints.positive_definite.check(lambda_diag))
 
         if neg_half:
             # Calculate -0.5*Lambda (the natural parameter)
@@ -523,18 +525,18 @@ class GaussMarkovCholeskyLC(ADVI):
         if h_theta is not None:
             # Lambda_x
             lambda_prior_probs = self.chol_diag_prior_net(h_theta).reshape(batch_size, self.T, -1) # (batch_size, T, K)
-            lambda_diag_prior_vals = torch.matmul(self.chol_diag_prior_vals, self.chol_diag_prior_vals.mT)       # (B, T, D, D)
-            chol_diag_prior_vals = torch.linalg.cholesky(self.weighted_sum(lambda_prior_probs, lambda_diag_prior_vals)) # (B, T, D, D)
-            chol_off_prior_vals = self.chol_off_prior_vals * torch.ones(batch_size, self.T - 1, 1, 1, device=self.device)            # (B, T, D, D)
-            lambda_diag_prior, lambda_off_prior = self.unc_to_nat(chol_diag_prior_vals, chol_off_prior_vals)
+            #chol_diag_prior_vals = self.arg_transforms['chol_diag'](self.chol_diag_prior_vals)
+            #lambda_diag_prior_vals = torch.matmul(chol_diag_prior_vals, chol_diag_prior_vals.mT)                  # (B, D, D)
+            lambda_diag_prior_vals, _ = self.unc_to_nat(self.chol_diag_prior_vals, None, unc_diag=True)
+            chol_diag_prior_vals = torch.linalg.cholesky(self.weighted_sum(lambda_prior_probs, lambda_diag_prior_vals))     # (B, T, D, D)
+            chol_off_prior_vals = self.chol_off_prior_vals * torch.ones(batch_size, self.T - 1, 1, 1, device=self.device)   # (B, T, D, D)
+            lambda_diag_prior, lambda_off_prior = self.unc_to_nat(chol_diag_prior_vals, chol_off_prior_vals, unc_diag=False)
         else:
             raise NotImplementedError
-        assert torch.all(constraints.positive_definite.check(lambda_diag_prior)) 
 
         # Obs contribution: Cholesky_inv(diag_y)
         chol_diag_obs_out = self.chol_diag_obs(h_y).reshape(batch_size, -1, self.state_dim, self.state_dim) # (batch_size, num_obs, state_dim, state_dim)
         lambda_diag_obs, _ = self.unc_to_nat(chol_diag_obs_out) # (batch_size, num_obs, state_dim, state_dim)
-        assert torch.all(constraints.positive_definite.check(lambda_diag_obs)) # check PD
 
         # Lambda = Cholesky_inv(diag_x, off_x) + Cholesky_inv(diag_y)
         lambda_diag_post = lambda_diag_prior * torch.ones((batch_size, 1, 1, 1), device=self.device) # (batch_size, T, D, D)

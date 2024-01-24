@@ -139,14 +139,14 @@ def main():
 
     # Training parameters
     seed = 100
-    amort_lr = 1e-4
-    amort_iters = 1000
+    amort_lr = 1e-3
+    amort_iters = 3 #1000
     batch_size = 100
     batch_size_prior = 500
-    infer_lr = 1e-2
-    infer_iters = 20
+    infer_lr = 1e-3
+    infer_iters = 10 #20
     num_samples = 20
-    print_every = amort_iters//10
+    print_every = 1 #amort_iters//10
     K = 16
 
     # Input files
@@ -157,7 +157,7 @@ def main():
     init_file = '{}/pretrain_lc_bregman_cov_features.pt'.format(in_dir)
 
     # Output files
-    out_dir = 'results/sim/LV_SP_dt0-2_encode_theta/semi_amortized_adam'
+    out_dir = 'results/sim/LV_SP_dt0-2_encode_theta/semi_amortized_debug'
     out_file = '{}/out.pt'.format(out_dir)
 
     # Load input
@@ -199,8 +199,9 @@ def main():
     loc_prior_init = {'net_init': pretrain.loc_prior}
     chol_diag_prior_net_init = {'net_init': pretrain.chol_lambda_prior_net}
     chol_diag_prior_vals_init = {'val_init': pretrain.chol_lambda_prior_vals} # (K, D, D)
-    #chol_off_prior_vals_init = {'val_init': torch.zeros(K, model.N - 1, model.state_dim, model.state_dim)} # (K, T-1, D, D) torch.normal(, 0.01)
+    #chol_off_prior_vals_init = {'val_init': torch.zeros(model.state_dim, model.state_dim, device=device)} # (D, D)
     chol_off_prior_vals_init = {'val_init': torch.normal(torch.zeros(model.state_dim, model.state_dim, device=device), 1e-3)} # (D, D)
+    
 
     # Observation network init (pretrained)
     net_obs_init = {'net_init': pretrain.net_obs}
