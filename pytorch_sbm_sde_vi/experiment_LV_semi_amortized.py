@@ -143,9 +143,9 @@ def main():
     amort_iters = 3 #1000
     batch_size = 100
     batch_size_prior = 500
-    infer_lr = 1e-3
-    infer_iters = 10 #20
-    num_samples = 20
+    infer_lr = 1e-5
+    infer_iters = 20
+    num_samples = 50
     print_every = 1 #amort_iters//10
     K = 16
 
@@ -200,7 +200,7 @@ def main():
     chol_diag_prior_net_init = {'net_init': pretrain.chol_lambda_prior_net}
     chol_diag_prior_vals_init = {'val_init': pretrain.chol_lambda_prior_vals} # (K, D, D)
     #chol_off_prior_vals_init = {'val_init': torch.zeros(model.state_dim, model.state_dim, device=device)} # (D, D)
-    chol_off_prior_vals_init = {'val_init': torch.normal(torch.zeros(model.state_dim, model.state_dim, device=device), 1e-3)} # (D, D)
+    chol_off_prior_vals_init = {'val_init': torch.normal(torch.zeros(model.N - 1, model.state_dim, model.state_dim, device=device), 1e-3)} # (T, D, D)
     
 
     # Observation network init (pretrained)

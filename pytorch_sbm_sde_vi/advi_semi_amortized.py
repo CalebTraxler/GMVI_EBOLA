@@ -529,7 +529,7 @@ class GaussMarkovCholeskyLC(ADVI):
             #lambda_diag_prior_vals = torch.matmul(chol_diag_prior_vals, chol_diag_prior_vals.mT)                  # (B, D, D)
             lambda_diag_prior_vals, _ = self.unc_to_nat(self.chol_diag_prior_vals, None, unc_diag=True)
             chol_diag_prior_vals = torch.linalg.cholesky(self.weighted_sum(lambda_prior_probs, lambda_diag_prior_vals))     # (B, T, D, D)
-            chol_off_prior_vals = self.chol_off_prior_vals * torch.ones(batch_size, self.T - 1, 1, 1, device=self.device)   # (B, T, D, D)
+            chol_off_prior_vals = self.chol_off_prior_vals * torch.ones(batch_size, 1, 1, 1, device=self.device)   # (B, T, D, D) 
             lambda_diag_prior, lambda_off_prior = self.unc_to_nat(chol_diag_prior_vals, chol_off_prior_vals, unc_diag=False)
         else:
             raise NotImplementedError
