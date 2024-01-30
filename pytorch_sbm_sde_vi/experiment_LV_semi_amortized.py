@@ -52,6 +52,7 @@ def train(device, model, amort_lr, infer_lr, amort_iters, infer_iters, batch_siz
     
     # Semi-amortized inference loop
     for it in range(amort_iters + 1): #tqdm(range(amort_iters + 1)):
+        infer_iters_it = infer_iters if it >= pretrain_iters else 0
         print_info = (it % print_every == 0)
         if print_info:
             print('Iteration', it)
@@ -59,7 +60,7 @@ def train(device, model, amort_lr, infer_lr, amort_iters, infer_iters, batch_siz
         # Check test loss
         if print_info and y_dict_test is not None:
             test_loss, test_loss_hist = \
-                infer(infer_lr, infer_iters, num_samples, q_x, model, theta_test, y_test, y_test_idx,
+                infer(infer_lr, infer_iters_it, num_samples, q_x, model, theta_test, y_test, y_test_idx,
                       nat_grad=nat_grad, seed=None, train_mode=False, batch_size_prior=batch_size_prior, print_info=print_info)
             losses_test.append(test_loss_hist)
             print('Test loss: {}'.format(test_loss.item()))
@@ -73,7 +74,7 @@ def train(device, model, amort_lr, infer_lr, amort_iters, infer_iters, batch_siz
         
         # Run inference optimization and compute loss
         amort_optim.zero_grad()
-        loss, loss_hist = infer(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx,
+        loss, loss_hist = infer(infer_lr, infer_iters_it, num_samples, q_x, model, theta, y, y_idx,
                                 nat_grad=nat_grad, seed=None, batch_size_prior=batch_size_prior, print_info=print_info)
         if loss is None:
             loss_hist_so_far, nat_params, mean_params = loss_hist
@@ -140,13 +141,14 @@ def main():
     # Training parameters
     seed = 100
     amort_lr = 1e-4
-    amort_iters = 1000
+    amort_iters = 2000
     batch_size = 100
     batch_size_prior = 500
-    infer_lr = 1e-4
+    infer_lr = 1e-2
     infer_iters = 20
     num_samples = 20
-    print_every = 10
+    print_every = 20
+    pretrain_iters = 1000
     K = 16
 
     # Input files
@@ -157,7 +159,7 @@ def main():
     init_file = '{}/pretrain_lc_bregman_cov_features.pt'.format(in_dir)
 
     # Output files
-    out_dir = 'results/sim/LV_SP_dt0-2_encode_theta/semi_amortized_adagrad'
+    out_dir = 'results/sim/LV_SP_dt0-2_encode_theta/semi_amortized_adagrad1'
     out_file = '{}/out.pt'.format(out_dir)
 
     # Load input
