@@ -10,7 +10,7 @@ torch.set_default_dtype(torch.float64)
 
 def train(device, model, amort_lr, infer_lr, amort_iters, infer_iters, batch_size, num_samples,
           net_arch=None, net_init=None, obs_rate=5.0, num_obs=10, seed=0, print_every=10,
-          y_dict_test=None, nat_grad=False, progress_dir=None, batch_size_prior=500):
+          y_dict_test=None, nat_grad=False, progress_dir=None, batch_size_prior=500, pretrain_iters=0):
     T, state_dim, obs_dim, dt = model.N, model.state_dim, model.obs_dim, model.dt
     torch.manual_seed(seed)
     print('seed', seed)
@@ -217,7 +217,7 @@ def main():
     # Train
     out = train(device, model, amort_lr, infer_lr, amort_iters, infer_iters, batch_size, num_samples,
                 net_arch=net_arch, net_init=net_init, obs_rate=obs_rate, num_obs=num_obs, seed=seed, print_every=print_every,
-                nat_grad=True, progress_dir=out_dir, y_dict_test=y_dict_test, batch_size_prior=batch_size_prior)
+                nat_grad=True, progress_dir=out_dir, y_dict_test=y_dict_test, batch_size_prior=batch_size_prior, pretrain_iters=pretrain_iters)
 
     # Save output
     torch.save(out, out_file)
