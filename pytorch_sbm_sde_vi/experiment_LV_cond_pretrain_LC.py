@@ -293,7 +293,7 @@ def pretrain(model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num
         #base_dist = q_x if pretrain_net.transform is None else q_x.base_dist
         #cov_hist.append(base_dist.covariance_matrix.mean(0).detach())
         
-        if True or i < num_iters // 10:
+        if i < num_iters // 10:
             pretrain_q_x.chol_lambda_diag_x.requires_grad = False
         else:
             pretrain_q_x.chol_lambda_diag_x.requires_grad = True
