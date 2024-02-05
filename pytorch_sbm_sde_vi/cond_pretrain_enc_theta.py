@@ -164,7 +164,7 @@ class GaussMarkovCholeskyLC(Network):
             lambda_off = torch.matmul(chol_off, chol_diag[..., :-1, :, :].mT) # (T-1, state_dim, state_dim)
             if not torch.all(constraints.positive_definite.check(lambda_diag)):
                 eigvals = torch.linalg.eigh(lambda_diag)[0]
-                print('lambda_diag not PD, eigvals <= 0:', eigvals[eigvals <= 0], torch.allclose(lambda_diag, lambda_diag.mT))
+                print('lambda_diag not PD, eigvals <= 0:', eigvals[eigvals <= 0], torch.all(torch.isfinite(lambda_diag)), torch.allclose(lambda_diag, lambda_diag.mT))
             assert torch.all(constraints.positive_definite.check(lambda_diag))
 
             return lambda_diag, lambda_off
