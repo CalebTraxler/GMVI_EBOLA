@@ -282,7 +282,7 @@ def pretrain(model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num
         
         # Draw a new batch of training sequences
         #obs_idx = sample_obs_idx(model, batch_size, obs_rate, num_obs)
-        obs_idx = torch.arange(0, model.N, 2) * torch.ones((batch_size, 1), dtype=int, device=device)
+        obs_idx = torch.arange(0, model.N, 2, device=device) * torch.ones((batch_size, 1), dtype=int, device=device)
         theta, x_true, y, y_idx = model.sample(batch_size, None, obs_idx=obs_idx)
         y = torch.stack(y)
         assert torch.all(y > 1)
@@ -437,7 +437,7 @@ def main():
     
     seed = 100 # 200, 300
     pretrain_lr = 1e-3
-    pretrain_iters = 10 #10000
+    pretrain_iters = 10000
     batch_size = 100
     print_every = pretrain_iters//10
     
