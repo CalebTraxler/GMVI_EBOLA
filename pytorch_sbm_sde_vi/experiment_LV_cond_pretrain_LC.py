@@ -262,8 +262,8 @@ def pretrain(device, model, lr, num_iters, batch_size, net_arch, net_init, obs_r
     
     # Load test sequences
     if y_dict_test is not None:
-        theta_test = y_dict_test['theta'] #.to(device)
-        y_test, y_test_idx = y_dict_test['y'], y_dict_test['y_idx'] #.to(device)
+        theta_test = y_dict_test['theta'].to(device)
+        y_test, y_test_idx = y_dict_test['y'].to(device), y_dict_test['y_idx'].to(device)
         assert torch.all(y_test > 1)
 
     losses = []
