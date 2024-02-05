@@ -82,7 +82,7 @@ class Network(nn.Module):
 
     def obs_log_prob(self, theta, x, y, y_idx):
         batch_size, num_obs = y_idx.shape
-        batch_idx = torch.arange(batch_size, dtype=torch.int).unsqueeze(-1) * torch.ones(num_obs, dtype=torch.int)
+        batch_idx = torch.arange(batch_size, dtype=torch.int).unsqueeze(-1) * torch.ones(num_obs, dtype=torch.int, device=self.model.device)
         loc = x[..., batch_idx, y_idx, :]
 
         theta_obs = theta[..., -1].reshape(-1, 1, 1) #* torch.ones((1, T, 1))
@@ -111,7 +111,7 @@ class Network(nn.Module):
         #print(log_p_x.mean(), neg_entropy1.mean(), obs_log_prob.mean())
 
         # Decompose loss
-        batch_idx = torch.arange(batch_size, dtype=torch.int).unsqueeze(-1) * torch.ones(num_obs, dtype=torch.int)
+        batch_idx = torch.arange(batch_size, dtype=torch.int).unsqueeze(-1) * torch.ones(num_obs, dtype=torch.int, device=self.model.device)
         kl_obs = kl[batch_idx, y_idx].sum()
         kl_prior = kl.sum() - kl_obs
         #T_obs = len(y_idx[0])
@@ -259,7 +259,7 @@ class GaussMarkovCholeskyLC(Network):
 
         # eta = Lambda_x mu_x + Lambda_y mu_y
         #eta_post = eta_prior + eta_obs
-        eta_post = eta_prior * torch.ones((batch_size, 1, 1)) # (batch_size, T, D)
+        eta_post = eta_prior * torch.ones((batch_size, 1, 1), device=self.model.device) # (batch_size, T, D)
         eta_post[row_idx, obs_idx] += eta_obs # (batch_size, num_obs, state_dim)
 
         return eta_post #, loc_prior_out, loc_obs_out
@@ -273,7 +273,7 @@ class GaussMarkovCholeskyLC(Network):
         x = x + mu   # Assumes x and mu are vectors/matrices of appropriately aligned size
         """
         # Sample from zero-mean Gaussian with appropriate covariance
-        dist = D.multivariate_normal.MultivariateNormal(loc=torch.zeros(self.state_dim), covariance_matrix=self.sigma_cond)
+        dist = D.multivariate_normal.MultivariateNormal(loc=torch.zeros(self.state_dim, device=self.model.device), covariance_matrix=self.sigma_cond)
         base = dist.rsample() # (batch_size, T, state_dim)
         sample_list = [base[:, 0, :]]
         for t in range(1, self.model.N):
