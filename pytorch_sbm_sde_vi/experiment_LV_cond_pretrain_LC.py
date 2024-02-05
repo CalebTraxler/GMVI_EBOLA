@@ -256,7 +256,7 @@ def pretrain(model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num
     #                {'params': pretrain_net.chol_lambda_prior_net.parameters()},
     #                {'params': pretrain_net.chol_lambda_prior_vals},
     #                {'params': pretrain_net.chol_lambda_obs.parameters()}] #, 'lr': lr*0.1
-    optimizer = optim.Adagrad(pretrain_q_x.parameters(), lr = lr)
+    optimizer = optim.Adagrad(pretrain_q_x.parameters(), lr = lr, foreach=False)
     #scheduler = optim.lr_scheduler.MultiStepLR(optimizer, milestones=[1000], gamma=0.1)
     #scheduler = optim.lr_scheduler.StepLR(optimizer, step_size=100, gamma=0.1)
     
