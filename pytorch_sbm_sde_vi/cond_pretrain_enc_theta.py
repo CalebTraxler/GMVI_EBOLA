@@ -160,6 +160,7 @@ class GaussMarkovCholeskyLC(Network):
             zeros = torch.zeros_like(chol_off[..., 0, :, :], device=self.model.device).unsqueeze(-3)
             tmp = torch.cat((zeros, torch.matmul(chol_off, chol_off.mT)), dim=-3)
             lambda_diag = torch.matmul(chol_diag, chol_diag.mT) + tmp # (T, state_dim, state_dim)
+            lambda_diag = (lambda_diag + lambda_diag.mT) / 2.0
             lambda_off = torch.matmul(chol_off, chol_diag[..., :-1, :, :].mT) # (T-1, state_dim, state_dim)
             if not torch.all(constraints.positive_definite.check(lambda_diag)):
                 eigvals = torch.linalg.eigh(lambda_diag)[0]
