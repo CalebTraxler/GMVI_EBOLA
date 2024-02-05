@@ -179,7 +179,8 @@ class Model(nn.Module):
                 loc = x[i, y_idx, :]
                 sigma_y = theta_obs[i] if theta_obs.ndim > 0 else theta_obs
                 scale = sigma_y if self.fix_obs_scale else loc * sigma_y
-                p_y = D.normal.Normal(loc=loc, scale=scale)
+                p_y_base = D.normal.Normal(loc=loc, scale=scale)
+                p_y = D.transformed_distribution.TransformedDistribution(p_y_base, self.transform)
                 y.append(p_y.sample().to(self.device)) # (num_obs, obs_dim)
             out.extend([y, obs_idx])
         

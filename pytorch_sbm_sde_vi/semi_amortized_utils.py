@@ -133,8 +133,8 @@ def get_prior_features1(model, theta, num_samples):
     prior_cov = batched_cov(x_tmp).reshape((batch_size, T-1, 2*state_dim, 2*state_dim)) # (batch_size, T-1, 2D, 2D)
     cov_prior_diag = torch.cat((prior_cov[..., :state_dim, :state_dim],
                                 prior_cov[..., -1, state_dim:, state_dim:].unsqueeze(-3)), dim=-3) # (batch_size, T, D, D)
-    cov_prior_off = torch.cat((prior_cov[..., state_dim:, :state_dim],
-                               torch.zeros((batch_size, 1, state_dim, state_dim))), dim=-3)  # (batch_size, T, D, D)
+    cov_prior_off = torch.cat((torch.zeros((batch_size, 1, state_dim, state_dim)),
+                               prior_cov[..., state_dim:, :state_dim]), dim=-3)  # (batch_size, T, D, D)
     
     # Turn covariance -> Cholesky(Lambda)
     #precision_prior_diag, precision_prior_off = block_trid_inv(cov_prior_diag, cov_prior_off)

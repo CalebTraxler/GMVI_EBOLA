@@ -51,7 +51,9 @@ class LotkaVolterra(Model):
         obs_scale = theta_obs if self.fix_obs_scale else loc * theta_obs
         
         #print(loc.shape, obs_scale.shape, y.shape)
-        log_p_y_t = D.normal.Normal(loc=loc, scale=obs_scale).log_prob(y).sum((-1))
+        p_y_base = D.normal.Normal(loc=loc, scale=obs_scale)
+        p_y = D.transformed_distribution.TransformedDistribution(p_y_base, self.transform)
+        log_p_y_t = p_y.log_prob(y).sum((-1))
         return log_p_y_t.sum(-1) #, log_p_y_t
 
     #def sample(self, num_samples, theta, obs_rate=None, obs_times=None, obs_idx=None, obs_scale=None,

@@ -213,7 +213,7 @@ class GaussMarkovCholesky(ADVI):
         else:
             loc_prior_out = self.loc_prior
         batched_block_trid_matmul = torch.vmap(block_trid_matmul)
-        eta_prior = batched_block_trid_matmul(lambda_diag_prior, lambda_off_prior,  loc_prior_out) # (T, D)
+        eta_prior = batched_block_trid_matmul(lambda_diag_prior, lambda_off_prior,  loc_prior_out) # (batch_size, T, D)
         
         # Obs contribution: Lambda_y mu_y
         loc_obs_out = self.loc_obs(h_y) # (batch_size, num_obs, state_dim)
