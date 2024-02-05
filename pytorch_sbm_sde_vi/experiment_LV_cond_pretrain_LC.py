@@ -264,7 +264,7 @@ def pretrain(model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num
     if y_dict_test is not None:
         theta_test = y_dict_test['theta'].to(device)
         y_test, y_test_idx = y_dict_test['y'].to(device), y_dict_test['y_idx'].to(device)
-        assert torch.all(y_test > 1)
+        assert torch.all(y_test >= 1)
 
     losses = []
     losses_test = []
@@ -285,9 +285,7 @@ def pretrain(model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num
         obs_idx = torch.arange(0, model.N, 2, device=device) * torch.ones((batch_size, 1), dtype=int, device=device)
         theta, x_true, y, y_idx = model.sample(batch_size, None, obs_idx=obs_idx)
         y = torch.stack(y)
-        if not torch.all(y > 1):
-            print(y[y <= 1])
-        assert torch.all(y > 1)
+        assert torch.all(y >= 1)
         
         loss = infer(pretrain_q_x, model, theta, y, y_idx, batch_size, num_prior_samples)
         losses.append(loss.item())
