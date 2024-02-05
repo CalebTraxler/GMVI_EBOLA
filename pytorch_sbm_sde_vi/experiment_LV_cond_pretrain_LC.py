@@ -239,13 +239,13 @@ def infer(pretrain_q_x, model, theta, y, y_idx, batch_size, num_prior_samples):
     
     return loss
 
-def pretrain(device, model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num_obs,
+def pretrain(model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num_obs,
              num_prior_samples=500, print_every=None, seed=0, network=GaussMarkovCholeskyLC,
              y_dict_test=None, progress_dir=None, entropy_scale=1.0):
     torch.manual_seed(seed)
 
     # Init network
-    pretrain_q_x = network(model, net_arch, net_init, transform=model.transform) #transform=SoftplusInvTransform(), 
+    pretrain_q_x = network(model, net_arch, net_init, transform=model.transform).to(device) #transform=SoftplusInvTransform(), 
     pretrain_q_x_init = copy.deepcopy(pretrain_q_x)
 
     # Optimizer
@@ -338,7 +338,7 @@ def main():
     # Initialize model
     T = 30
     dt = 0.2
-    model = LotkaVolterra(T, dt)
+    model = LotkaVolterra(T, dt).to(device)
     obs_rate = None #3.0
     num_obs = None #8
     K = 16
@@ -369,7 +369,6 @@ def main():
     #p_theta = D.transformed_distribution.TransformedDistribution(p_theta_base, D.transforms.SoftplusTransform())
     
     # Load model parameters
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     y_dict_test = torch.load(data_file, map_location=device)
     p_x0 = torch.load(x0_file, map_location=device)
     p_theta = torch.load(p_theta_file, map_location=device)
@@ -442,7 +441,7 @@ def main():
     batch_size = 100
     print_every = pretrain_iters//10
     
-    out = pretrain(device, model, pretrain_lr, pretrain_iters, batch_size, net_arch, net_init, obs_rate, num_obs,
+    out = pretrain(model, pretrain_lr, pretrain_iters, batch_size, net_arch, net_init, obs_rate, num_obs,
                    print_every=print_every, seed=seed, y_dict_test=y_dict_test, network=GaussMarkovCholeskyLC, progress_dir=out_dir)
     torch.save(out, out_file)
 

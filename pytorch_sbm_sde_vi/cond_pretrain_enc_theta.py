@@ -28,7 +28,6 @@ class Network(nn.Module):
         self.fix_obs_scale = fix_obs_scale
         self.transform = transform
         self.model = model
-        self.to(model.device)
         #self.init_prior_dist(prior_samples)
         
         # Shared network
