@@ -19,7 +19,7 @@ into a dense bi/tridiagonal matrix of size (T*state_dim, T*state_dim)
 """
 def vec_to_trid(diag, off, upper=True): # off must be block *lower* off diagonal
     T, state_dim, _ = diag.shape
-    trid = torch.zeros((T*state_dim, T*state_dim))
+    trid = torch.zeros((T*state_dim, T*state_dim), device=device)
     
     for t in range(T):
         i = t * state_dim
@@ -39,8 +39,8 @@ and a block offdiagonal submatrices (T - 1, state_dim, state_dim)
 def trid_to_vec(trid, state_dim):
     trid_dim, _ = trid.shape
     T = trid_dim // state_dim
-    diag = torch.zeros((T, state_dim, state_dim))
-    off = torch.zeros((T - 1, state_dim, state_dim))
+    diag = torch.zeros((T, state_dim, state_dim), device=device)
+    off = torch.zeros((T - 1, state_dim, state_dim), device=device)
     
     for t in range(T):
         i = t * state_dim
@@ -67,8 +67,8 @@ def block_trid_inv(sigma_diag, sigma_off, symmetric=True):
     #print(P_c_inv)
         
     # Add to lambda_diag and lambda_off
-    lambda_diag = torch.zeros((T, state_dim, state_dim))
-    lambda_off = torch.zeros((T-1, state_dim, state_dim))
+    lambda_diag = torch.zeros((T, state_dim, state_dim), device=device)
+    lambda_off = torch.zeros((T-1, state_dim, state_dim), device=device)
     for t in range(T - 1):
         #print(t)
         lambda_diag[t] += P_c_inv[t][:state_dim, :state_dim]   # top left
@@ -153,7 +153,7 @@ def sample_data(num_samples, obs_rate, num_obs, seed=0):
 def custom_init_(tensor, vals):
     print('custom init shapes', tensor.shape, vals.shape)
     if tensor.shape != vals.shape:
-        tmp = torch.zeros_like(tensor)
+        tmp = torch.zeros_like(tensor, device=device)
         a, b = vals.shape
         tmp[:a, :b] = vals.clone()
         tensor.data = tmp
@@ -176,7 +176,7 @@ def get_prior_features(model, theta, num_samples):
     prior_cov = batched_cov(x_tmp).reshape((batch_size, T-1, 2*state_dim, 2*state_dim)) # (batch_size, T-1, 2D, 2D)
     cov_prior_diag = torch.cat((prior_cov[..., :state_dim, :state_dim],
                                 prior_cov[..., -1, state_dim:, state_dim:].unsqueeze(-3)), dim=-3) # (batch_size, T, D, D)
-    cov_prior_off = torch.cat((torch.zeros((batch_size, 1, state_dim, state_dim)),
+    cov_prior_off = torch.cat((torch.zeros((batch_size, 1, state_dim, state_dim), device=device),
                                prior_cov[..., state_dim:, :state_dim]), dim=-3)  # (batch_size, T, D, D)
     
     # Turn covariance -> Cholesky(Lambda)
@@ -194,7 +194,7 @@ def get_prior_features(model, theta, num_samples):
 
 def get_obs_features(y, theta): # y.shape == (batch_size, num_obs, D)
     batch_size, num_obs, state_dim = y.shape
-    sigma = theta[..., -1].reshape((-1, 1, 1)) * torch.ones((batch_size, num_obs, 1))  # (batch_size, num_obs, 1)
+    sigma = theta[..., -1].reshape((-1, 1, 1)) * torch.ones((batch_size, num_obs, 1), device=device)  # (batch_size, num_obs, 1)
     unc_precision = SoftplusTransform().inv(1.0 / sigma)
     features = torch.cat((y, unc_precision), dim=-1)                # (batch_size, num_obs, num_features)
     assert features.shape == (batch_size, num_obs, 3)
@@ -282,7 +282,7 @@ def pretrain(device, model, lr, num_iters, batch_size, net_arch, net_init, obs_r
         
         # Draw a new batch of training sequences
         #obs_idx = sample_obs_idx(model, batch_size, obs_rate, num_obs)
-        obs_idx = torch.arange(0, model.N, 2) * torch.ones((batch_size, 1), dtype=int)
+        obs_idx = torch.arange(0, model.N, 2) * torch.ones((batch_size, 1), dtype=int, device=device)
         theta, x_true, y, y_idx = model.sample(batch_size, None, obs_idx=obs_idx)
         y = torch.stack(y)
         assert torch.all(y > 1)
