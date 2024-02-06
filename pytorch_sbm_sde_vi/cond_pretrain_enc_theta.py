@@ -230,8 +230,13 @@ class GaussMarkovCholeskyLC(Network):
         #lambda_off_prior_vals = self.unc_to_nat(self.chol_lambda_off_x)
         chol_lambda_off_prior = self.weighted_sum(lambda_off_prior_probs, self.chol_lambda_off_x)[:, 1:]   # (B, T-1, D, D) 
         #chol_lambda_off_prior = torch.linalg.cholesky(lambda_off_prior)
-        
+
         # Lambda_x
+        if not torch.all(torch.isfinite(chol_lambda_diag_prior)):
+            print(torch.all(torch.isfinite(h_x)))
+            print(torch.all(torch.isfinite(lambda_diag_prior_probs)), torch.all(torch.isfinite(lambda_diag_prior_vals)))
+        if not torch.all(torch.isfinite(chol_lambda_off_prior)):
+            print(torch.all(torch.isfinite(lambda_off_prior_probs)), torch.all(torch.isfinite(self.chol_lambda_off_x)))
         lambda_diag_prior, lambda_off_prior = self.unc_to_nat(chol_lambda_diag_prior, chol_lambda_off_prior, unc_diag=False)
 
         # Lambda_y
