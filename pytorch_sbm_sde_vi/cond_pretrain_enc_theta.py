@@ -53,6 +53,8 @@ class Network(nn.Module):
         device = self.model.device
         h_y = self.net_obs(obs_features)
         h_x = self.net_prior(theta_features)
+        if not torch.all(torch.isfinite(h_x)):
+            print(torch.all(torch.isfinite(theta_features)))
 
         lambda_diag, lambda_off, lambda_tmp = self.encode_precision(h_x, h_y, obs_idx) # (B, T, D, D)
         eta = self.encode_eta(h_x, h_y, obs_idx, *lambda_tmp) # (B, T, D)
@@ -232,11 +234,11 @@ class GaussMarkovCholeskyLC(Network):
         #chol_lambda_off_prior = torch.linalg.cholesky(lambda_off_prior)
 
         # Lambda_x
-        if not torch.all(torch.isfinite(chol_lambda_diag_prior)):
-            print(torch.all(torch.isfinite(h_x)))
-            print(torch.all(torch.isfinite(lambda_diag_prior_probs)), torch.all(torch.isfinite(lambda_diag_prior_vals)))
-        if not torch.all(torch.isfinite(chol_lambda_off_prior)):
-            print(torch.all(torch.isfinite(lambda_off_prior_probs)), torch.all(torch.isfinite(self.chol_lambda_off_x)))
+        #if not torch.all(torch.isfinite(chol_lambda_diag_prior)):
+        #    print(torch.all(torch.isfinite(h_x)))
+        #    print(torch.all(torch.isfinite(lambda_diag_prior_probs)), torch.all(torch.isfinite(lambda_diag_prior_vals)))
+        #if not torch.all(torch.isfinite(chol_lambda_off_prior)):
+        #    print(torch.all(torch.isfinite(lambda_off_prior_probs)), torch.all(torch.isfinite(self.chol_lambda_off_x)))
         lambda_diag_prior, lambda_off_prior = self.unc_to_nat(chol_lambda_diag_prior, chol_lambda_off_prior, unc_diag=False)
 
         # Lambda_y
