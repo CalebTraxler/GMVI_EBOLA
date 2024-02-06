@@ -281,8 +281,11 @@ def pretrain(model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num
         optimizer.zero_grad()
         
         # Draw a new batch of training sequences
-        #obs_idx = sample_obs_idx(model, batch_size, obs_rate, num_obs)
-        obs_idx = torch.arange(0, model.N, 2, device=device) * torch.ones((batch_size, 1), dtype=int, device=device)
+        if obs_rate is not None and num_obs is not None:
+            print('Obs rate, num obs:', obs_rate, num_obs)
+            obs_idx = sample_obs_idx(model, batch_size, obs_rate, num_obs)
+        else:
+            obs_idx = torch.arange(0, model.N, 2, device=device) * torch.ones((batch_size, 1), dtype=int, device=device)
         theta, x_true, y, y_idx = model.sample(batch_size, None, obs_idx=obs_idx)
         y = torch.stack(y)
         assert torch.all(y >= 1)
@@ -340,8 +343,8 @@ def main():
     T = 30
     dt = 0.2
     model = LotkaVolterra(T, dt).to(device)
-    obs_rate = None #3.0
-    num_obs = None #8
+    obs_rate = 3.0
+    num_obs = 8
     K = 16
 
     # Input files
