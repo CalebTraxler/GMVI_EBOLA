@@ -305,7 +305,7 @@ def pretrain(model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num
             pretrain_q_x.chol_lambda_diag_x.requires_grad = True
 
         loss.backward()
-        torch.nn.utils.clip_grad_norm_(pretrain_q_x.parameters(), 3.0)
+        torch.nn.utils.clip_grad_norm_(pretrain_q_x.parameters(), 5.0)
         optimizer.step()
         scheduler.step()
         
