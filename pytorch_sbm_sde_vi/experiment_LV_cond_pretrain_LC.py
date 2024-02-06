@@ -260,7 +260,7 @@ def pretrain(model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num
     #                {'params': pretrain_net.chol_lambda_prior_vals},
     #                {'params': pretrain_net.chol_lambda_obs.parameters()}] #, 'lr': lr*0.1
     optimizer = optim.Adagrad(pretrain_q_x.parameters(), lr = lr, foreach=False)
-    scheduler = optim.lr_scheduler.MultiStepLR(optimizer, milestones=[10, 100], gamma=0.1)
+    scheduler = optim.lr_scheduler.MultiStepLR(optimizer, milestones=[100], gamma=0.1)
     #scheduler = optim.lr_scheduler.StepLR(optimizer, step_size=100, gamma=0.1)
     
     # Load test sequences
@@ -346,8 +346,8 @@ def main():
     T = 30
     dt = 0.2
     model = LotkaVolterra(T, dt).to(device)
-    obs_rate = None #3.0
-    num_obs = None #8
+    obs_rate = 3.0
+    num_obs = 8
     K = 16
 
     # Input files
@@ -376,7 +376,7 @@ def main():
     #p_theta = D.transformed_distribution.TransformedDistribution(p_theta_base, D.transforms.SoftplusTransform())
     
     # Load model parameters
-    y_dict_test = None #torch.load(data_file, map_location=device)
+    y_dict_test = torch.load(data_file, map_location=device)
     p_x0 = torch.load(x0_file, map_location=device)
     p_theta = torch.load(p_theta_file, map_location=device)
     pretrain_obs = torch.load(init_file_obs, map_location=device)
@@ -443,7 +443,7 @@ def main():
                 'net_obs': net_obs_init, 'loc_obs': loc_obs_init, 'chol_lambda_y': chol_diag_obs_init}
     
     seed = 100 # 200, 300
-    pretrain_lr = 1e-3
+    pretrain_lr = 1e-2
     pretrain_iters = 1000#0
     batch_size = 100
     print_every = 10#pretrain_iters//10
