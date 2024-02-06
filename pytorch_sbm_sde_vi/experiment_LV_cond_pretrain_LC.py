@@ -219,6 +219,8 @@ def infer(pretrain_q_x, model, theta, y, y_idx, batch_size, num_prior_samples):
     #    assert False, 'Should not be here!'
     #    x = torch.clamp(x, min=model.transform[-1].loc + 1e-6)
     assert x.shape == (batch_size, model.N, model.state_dim)
+    assert log_abs_det_jac.shape == (batch_size, )
+    assert entropy.shape == (batch_size, )
 
     # Compute conditional log p(x|theta)
     log_p_x = model.sde_log_prob(x, theta)
@@ -233,7 +235,7 @@ def infer(pretrain_q_x, model, theta, y, y_idx, batch_size, num_prior_samples):
     #p_x = pretrain_net.prior_dist(mean_p_x, cov_p_x)
     
     # Loss
-    loss = - log_p_x.mean() - log_p_y.mean() - log_abs_det_jac.mean() - entropy
+    loss = - log_p_x.mean() - log_p_y.mean() - log_abs_det_jac.mean() - entropy.mean()
     #print(log_p_x.mean(), log_p_y.mean(), log_abs_det_jac.mean(), entropy)
     #loss, loss_parts = pretrain_net.loss(theta, x, y, q_x, p_x, y_idx)
     
@@ -409,13 +411,13 @@ def main():
     chol_diag_vals_init = nat_to_unc(lambda_clusters) #diag_rnd + off_rnd # (K, D, D)
     chol_off_vals_init = torch.zeros(model.state_dim, model.state_dim, device=device) #torch.normal(, 1e-3)
 
-    net_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.001)),
+    net_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.1)),
                       'bias_init': nn.init.zeros_}
-    loc_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.001)),
+    loc_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.1)),
                       'bias_init': nn.init.zeros_}
-    diag_prior_w_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.001)),
+    diag_prior_w_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.1)),
                             'bias_init': nn.init.zeros_}
-    off_prior_w_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.001)),
+    off_prior_w_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.1)),
                            'bias_init': nn.init.zeros_}
     chol_diag_prior_vals_init = {'val_init': chol_diag_vals_init,
                                  'K': K}
@@ -440,7 +442,7 @@ def main():
                 'net_obs': net_obs_init, 'loc_obs': loc_obs_init, 'chol_lambda_y': chol_diag_obs_init}
     
     seed = 100 # 200, 300
-    pretrain_lr = 1e-2
+    pretrain_lr = 1e-3
     pretrain_iters = 1000#0
     batch_size = 100
     print_every = 10#pretrain_iters//10

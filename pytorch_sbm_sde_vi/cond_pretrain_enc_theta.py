@@ -308,10 +308,10 @@ class GaussMarkovCholeskyLC(Network):
         #print(torch.allclose(log_abs_det_jacobian[:3], log_abs_det_jacobian1[:3]))
         #print(log_abs_det_jacobian.shape, log_abs_det_jacobian1.shape)
 
-        entropy = dist.entropy() # (T, )
+        entropy = dist.entropy() # (B, T)
 
-        # Return (samples, log_abs_det_jacobian, entropy) of shape (batch_size, T, state_dim), (batch_size, ), scalar
-        return samples, log_abs_det_jacobian.reshape((batch_size, -1)).sum(-1), entropy.sum()
+        # Return (samples, log_abs_det_jacobian, entropy) of shape (B, T, D), (B, ), (B, )
+        return samples, log_abs_det_jacobian.sum((-1, -2)), entropy.sum(-1)
 
     def transform_log_abs_det_jacobian(self, x):
         tot = 0
