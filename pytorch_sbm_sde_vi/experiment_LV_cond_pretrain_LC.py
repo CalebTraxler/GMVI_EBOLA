@@ -299,9 +299,9 @@ def pretrain(model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num
             pretrain_q_x.chol_lambda_diag_x.requires_grad = True
 
         loss.backward()
-        torch.nn.utils.clip_grad_norm_(pretrain_q_x.parameters(), 5.0)
+        torch.nn.utils.clip_grad_norm_(pretrain_q_x.parameters(), 3.0)
         optimizer.step()
-        #scheduler.step()
+        scheduler.step()
         
         if print_every is not None and i % print_every == 0:
             if y_dict_test is not None:
@@ -404,15 +404,15 @@ def main():
     # Prior network init
     lambda_clusters = torch.linalg.inv(cov_clusters)
     chol_diag_vals_init = nat_to_unc(lambda_clusters) #diag_rnd + off_rnd # (K, D, D)
-    chol_off_vals_init = torch.normal(torch.zeros(model.state_dim, model.state_dim, device=device), 1e-3)
+    chol_off_vals_init = torch.zeros(model.state_dim, model.state_dim, device=device) #torch.normal(, 1e-3)
 
-    net_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.1)),
+    net_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.01)),
                       'bias_init': nn.init.zeros_}
-    loc_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.1)),
+    loc_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.01)),
                       'bias_init': nn.init.zeros_}
-    diag_prior_w_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.1)),
+    diag_prior_w_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.01)),
                             'bias_init': nn.init.zeros_}
-    off_prior_w_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.1)),
+    off_prior_w_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.01)),
                            'bias_init': nn.init.zeros_}
     chol_diag_prior_vals_init = {'val_init': chol_diag_vals_init,
                                  'K': K}
