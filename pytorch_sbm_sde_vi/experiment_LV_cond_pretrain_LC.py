@@ -282,7 +282,7 @@ def pretrain(model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num
         
         # Draw a new batch of training sequences
         if obs_rate is not None and num_obs is not None:
-            print('Obs rate, num obs:', obs_rate, num_obs)
+            #print('Obs rate, num obs:', obs_rate, num_obs)
             obs_idx = sample_obs_idx(model, batch_size, obs_rate, num_obs)
         else:
             obs_idx = torch.arange(0, model.N, 2, device=device) * torch.ones((batch_size, 1), dtype=int, device=device)
@@ -343,8 +343,8 @@ def main():
     T = 30
     dt = 0.2
     model = LotkaVolterra(T, dt).to(device)
-    obs_rate = 3.0
-    num_obs = 8
+    obs_rate = None #3.0
+    num_obs = None #8
     K = 16
 
     # Input files
@@ -373,7 +373,7 @@ def main():
     #p_theta = D.transformed_distribution.TransformedDistribution(p_theta_base, D.transforms.SoftplusTransform())
     
     # Load model parameters
-    y_dict_test = torch.load(data_file, map_location=device)
+    y_dict_test = None #torch.load(data_file, map_location=device)
     p_x0 = torch.load(x0_file, map_location=device)
     p_theta = torch.load(p_theta_file, map_location=device)
     pretrain_obs = torch.load(init_file_obs, map_location=device)
