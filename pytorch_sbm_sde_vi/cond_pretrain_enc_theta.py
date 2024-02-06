@@ -55,7 +55,10 @@ class Network(nn.Module):
         h_x = self.net_prior(theta_features)
         if not torch.all(torch.isfinite(h_x)):
             print('h_x is not all finite; Is theta_features all finite?', torch.all(torch.isfinite(theta_features)))
-            print('Is net.parameters() all finite?', torch.all(torch.stack([torch.all(torch.isfinite(p)) for p in self.parameters()])))
+            check_finite = lambda tmp: torch.all(torch.stack([torch.all(torch.isfinite(p)) for p in tmp.parameters()]))
+            print('Is net_prior.initial_skip.parameters() all finite?', check_finite(self.net_prior.initial_skip))
+            for i, layer in enumerate(self.net_prior.layers):
+                print('Is layer{}.parameters() all finite?'.format(i), check_finite(layer))
 
         lambda_diag, lambda_off, lambda_tmp = self.encode_precision(h_x, h_y, obs_idx) # (B, T, D, D)
         eta = self.encode_eta(h_x, h_y, obs_idx, *lambda_tmp) # (B, T, D)

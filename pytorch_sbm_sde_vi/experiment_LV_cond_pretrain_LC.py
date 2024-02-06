@@ -409,13 +409,13 @@ def main():
     chol_diag_vals_init = nat_to_unc(lambda_clusters) #diag_rnd + off_rnd # (K, D, D)
     chol_off_vals_init = torch.zeros(model.state_dim, model.state_dim, device=device) #torch.normal(, 1e-3)
 
-    net_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.01)),
+    net_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.001)),
                       'bias_init': nn.init.zeros_}
-    loc_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.01)),
+    loc_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.001)),
                       'bias_init': nn.init.zeros_}
-    diag_prior_w_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.01)),
+    diag_prior_w_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.001)),
                             'bias_init': nn.init.zeros_}
-    off_prior_w_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.01)),
+    off_prior_w_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.001)),
                            'bias_init': nn.init.zeros_}
     chol_diag_prior_vals_init = {'val_init': chol_diag_vals_init,
                                  'K': K}
