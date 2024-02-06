@@ -273,7 +273,7 @@ def pretrain(model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num
     
     for i in range(num_iters + 1):
         # Check test sequence
-        if y_test is not None:
+        if y_dict_test is not None:
             with torch.no_grad():
                 loss_test = infer(pretrain_q_x, model, theta_test, y_test, y_test_idx, batch_size, num_prior_samples)
                 losses_test.append(loss_test.item())
@@ -299,11 +299,12 @@ def pretrain(model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num
             pretrain_q_x.chol_lambda_diag_x.requires_grad = True
 
         loss.backward()
+        torch.nn.utils.clip_grad_norm_(pretrain_q_x.parameters(), 5.0)
         optimizer.step()
         #scheduler.step()
         
         if print_every is not None and i % print_every == 0:
-            if y_test is not None:
+            if y_dict_test is not None:
                 print('Iteration {} loss: {}, test loss: {}'.format(i, loss.item(), loss_test.item()))
             else:
                 print('Iteration {} loss: {}'.format(i, loss.item()))
@@ -316,7 +317,7 @@ def pretrain(model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num
                 progress_dict = {'net': pretrain_q_x,
                                  'losses': losses[a:b]}
                                  #'losses_parts': losses_parts[a:b]}
-                if y_test is not None:
+                if y_dict_test is not None:
                     progress_dict['losses_test'] = losses_test[a:b] #-1
                 
                 torch.save(progress_dict, progress_file)
@@ -436,10 +437,10 @@ def main():
                 'net_obs': net_obs_init, 'loc_obs': loc_obs_init, 'chol_lambda_y': chol_diag_obs_init}
     
     seed = 100 # 200, 300
-    pretrain_lr = 1e-3
-    pretrain_iters = 10000
+    pretrain_lr = 1e-6
+    pretrain_iters = 1000#0
     batch_size = 100
-    print_every = pretrain_iters//10
+    print_every = 10#pretrain_iters//10
     
     out = pretrain(model, pretrain_lr, pretrain_iters, batch_size, net_arch, net_init, obs_rate, num_obs,
                    print_every=print_every, seed=seed, y_dict_test=y_dict_test, network=GaussMarkovCholeskyLC, progress_dir=out_dir)
@@ -447,3 +448,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+    

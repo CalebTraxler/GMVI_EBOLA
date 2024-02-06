@@ -53,8 +53,8 @@ class Network(nn.Module):
         device = self.model.device
         h_y = self.net_obs(obs_features)
         h_x = self.net_prior(theta_features)
-        if not torch.all(torch.isfinite(h_x)):
-            print(torch.all(torch.isfinite(theta_features)))
+        #if not torch.all(torch.isfinite(h_x)):
+        #    print(torch.all(torch.isfinite(theta_features)))
 
         lambda_diag, lambda_off, lambda_tmp = self.encode_precision(h_x, h_y, obs_idx) # (B, T, D, D)
         eta = self.encode_eta(h_x, h_y, obs_idx, *lambda_tmp) # (B, T, D)
