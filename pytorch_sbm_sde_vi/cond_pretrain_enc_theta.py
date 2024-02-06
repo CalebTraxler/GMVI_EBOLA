@@ -55,6 +55,7 @@ class Network(nn.Module):
         h_x = self.net_prior(theta_features)
         if not torch.all(torch.isfinite(h_x)):
             print('h_x is not all finite; Is theta_features all finite?', torch.all(torch.isfinite(theta_features)))
+            print('Is net.parameters() all finite?', torch.all(torch.stack([torch.all(torch.isfinite(p)) for p in net.parameters()])))
 
         lambda_diag, lambda_off, lambda_tmp = self.encode_precision(h_x, h_y, obs_idx) # (B, T, D, D)
         eta = self.encode_eta(h_x, h_y, obs_idx, *lambda_tmp) # (B, T, D)
