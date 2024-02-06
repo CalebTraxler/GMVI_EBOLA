@@ -260,7 +260,7 @@ def pretrain(model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num
     #                {'params': pretrain_net.chol_lambda_prior_vals},
     #                {'params': pretrain_net.chol_lambda_obs.parameters()}] #, 'lr': lr*0.1
     optimizer = optim.Adagrad(pretrain_q_x.parameters(), lr = lr, foreach=False)
-    scheduler = optim.lr_scheduler.MultiStepLR(optimizer, milestones=[100], gamma=0.1)
+    scheduler = optim.lr_scheduler.MultiStepLR(optimizer, milestones=[1000], gamma=0.1)
     #scheduler = optim.lr_scheduler.StepLR(optimizer, step_size=100, gamma=0.1)
     
     # Load test sequences
@@ -444,9 +444,9 @@ def main():
     
     seed = 100 # 200, 300
     pretrain_lr = 1e-2
-    pretrain_iters = 1000#0
+    pretrain_iters = 10000
     batch_size = 100
-    print_every = 10#pretrain_iters//10
+    print_every = pretrain_iters//100
     
     out = pretrain(model, pretrain_lr, pretrain_iters, batch_size, net_arch, net_init, obs_rate, num_obs,
                    print_every=print_every, seed=seed, y_dict_test=y_dict_test, network=GaussMarkovCholeskyLC, progress_dir=out_dir)
