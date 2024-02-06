@@ -54,6 +54,9 @@ class LotkaVolterra(Model):
         p_y_base = D.normal.Normal(loc=loc, scale=obs_scale)
         p_y = D.transformed_distribution.TransformedDistribution(p_y_base, self.transform)
         log_p_y_t = p_y.log_prob(y).sum((-1))
+        if not torch.all(torch.isfinite(log_p_y_t)):
+            print(torch.all(torch.isfinite(loc)), torch.all(torch.isfinite(obs_scale)), y > 1)
+
         return log_p_y_t.sum(-1) #, log_p_y_t
 
     #def sample(self, num_samples, theta, obs_rate=None, obs_times=None, obs_idx=None, obs_scale=None,
