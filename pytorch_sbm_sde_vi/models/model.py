@@ -181,7 +181,8 @@ class Model(nn.Module):
                 scale = sigma_y if self.fix_obs_scale else loc * sigma_y
                 p_y_base = D.normal.Normal(loc=loc, scale=scale)
                 p_y = D.transformed_distribution.TransformedDistribution(p_y_base, self.transform)
-                y.append(p_y.sample().to(self.device)) # (num_obs, obs_dim)
+                y_sample = p_y.sample().to(self.device) + 1e-6
+                y.append(y_sample) # (num_obs, obs_dim)
             out.extend([y, obs_idx])
         
         return out  # (num_samples, T, state_dim)
