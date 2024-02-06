@@ -236,7 +236,8 @@ def infer(pretrain_q_x, model, theta, y, y_idx, batch_size, num_prior_samples):
     
     # Loss
     loss = - log_p_x.mean() - log_p_y.mean() - log_abs_det_jac.mean() - entropy.mean()
-    #print(log_p_x.mean(), log_p_y.mean(), log_abs_det_jac.mean(), entropy)
+    if torch.isnan(loss):
+        print(log_p_x.mean(), log_p_y.mean(), log_abs_det_jac.mean(), entropy.mean())
     #loss, loss_parts = pretrain_net.loss(theta, x, y, q_x, p_x, y_idx)
     
     return loss
@@ -259,7 +260,7 @@ def pretrain(model, lr, num_iters, batch_size, net_arch, net_init, obs_rate, num
     #                {'params': pretrain_net.chol_lambda_prior_vals},
     #                {'params': pretrain_net.chol_lambda_obs.parameters()}] #, 'lr': lr*0.1
     optimizer = optim.Adagrad(pretrain_q_x.parameters(), lr = lr, foreach=False)
-    scheduler = optim.lr_scheduler.MultiStepLR(optimizer, milestones=[100], gamma=0.1)
+    scheduler = optim.lr_scheduler.MultiStepLR(optimizer, milestones=[10, 100], gamma=0.1)
     #scheduler = optim.lr_scheduler.StepLR(optimizer, step_size=100, gamma=0.1)
     
     # Load test sequences
@@ -411,13 +412,13 @@ def main():
     chol_diag_vals_init = nat_to_unc(lambda_clusters) #diag_rnd + off_rnd # (K, D, D)
     chol_off_vals_init = torch.zeros(model.state_dim, model.state_dim, device=device) #torch.normal(, 1e-3)
 
-    net_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.1)),
+    net_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.01)),
                       'bias_init': nn.init.zeros_}
-    loc_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.1)),
+    loc_prior_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.01)),
                       'bias_init': nn.init.zeros_}
-    diag_prior_w_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.1)),
+    diag_prior_w_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.01)),
                             'bias_init': nn.init.zeros_}
-    off_prior_w_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.1)),
+    off_prior_w_init = {'weight_init': (lambda x: nn.init.normal_(x, std=0.01)),
                            'bias_init': nn.init.zeros_}
     chol_diag_prior_vals_init = {'val_init': chol_diag_vals_init,
                                  'K': K}
