@@ -4,8 +4,8 @@ from models import Model
 from advi_natgrad import SoftplusInvTransform
 
 class LotkaVolterra(Model):
-    def __init__(self, T, dt, c=1.0):
-        transform = [D.transforms.AffineTransform(loc=-c, scale=1.0), D.transforms.SoftplusTransform(), D.transforms.AffineTransform(loc=c, scale=1.0)]
+    def __init__(self, T, dt, min_val=1.0):
+        transform = [D.transforms.AffineTransform(loc=-min_val, scale=1.0), D.transforms.SoftplusTransform(), D.transforms.AffineTransform(loc=min_val, scale=1.0)]
         super().__init__(T, dt, state_dim=2, obs_dim=2, transform=transform)
 
     def split(self, x, theta):
@@ -29,12 +29,13 @@ class LotkaVolterra(Model):
                             torch.cat((-theta2*u*v, theta3*v + theta2*u*v + 1e-4), dim=-1)), dim=-2)
         return beta
 
-    def obs_log_prob(self, x, y, y_idx, theta):
+    def obs_log_prob(self, x, y, y_idx, theta, scale_obs=None):
         # x.shape == (batch_size, T, D) or (num_samples, batch_size, T, D)
         # y.shape == (batch_size, num_obs, D) or (num_obs, D)
         # y_idx.shape == (batch_size, num_obs) or (num_obs, )
         # theta.shape == (batch_size, num_params) or (num_params, )
-        
+        #print(y.mean(-1))
+
         # Obtain loc parameter
         if y_idx.ndim > 1:
             batch_size, num_obs = y_idx.shape

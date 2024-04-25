@@ -34,14 +34,16 @@ class ToyMixture(Model):
 
     def prior_log_prob(self, theta, x): # x.shape == (B, T, D)
         mu_x0, sigma_x0, mu_x1, sigma_x1 = theta # (B, D), (D, D), (B, D), (B, D, D)
-        log_prob0 = D.multivariate_normal.MultivariateNormal(loc=mu_x0, scale_tril=sigma_x0).log_prob(x) * torch.log(1 - self.p_b.probs)
-        log_prob1 = D.multivariate_normal.MultivariateNormal(loc=mu_x1, scale_tril=sigma_x1).log_prob(x) * torch.log(self.p_b.probs)
+        log_prob0 = D.multivariate_normal.MultivariateNormal(loc=mu_x0.unsqueeze(-2), scale_tril=sigma_x0).log_prob(x)
+        log_prob0 += torch.log(1 - self.p_b.probs)
+        log_prob1 = D.multivariate_normal.MultivariateNormal(loc=mu_x1.unsqueeze(-2), scale_tril=sigma_x1.unsqueeze(-3)).log_prob(x)
+        log_prob1 += torch.log(self.p_b.probs)
         return torch.logsumexp(torch.stack((log_prob0, log_prob1), dim=0), dim=0)
 
     def obs_log_prob(self, theta, x, y, y_idx):
         x_obs = x[:, y_idx] # (num_samples, num_obs)
-        loc = x_obs
-        scale = torch.abs(x_obs) * self.sigma_y
+        #loc = x_obs
+        #scale = torch.abs(x_obs) * self.sigma_y
         p_y = D.normal.Normal(loc=x_obs, scale=torch.abs(x_obs) * self.sigma_y)
         return p_y.log_prob(y).sum(-1)
 

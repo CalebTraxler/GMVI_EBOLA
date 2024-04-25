@@ -56,7 +56,7 @@ class SoftplusInvTransform(Transform):
 
     def inv(self, y): # softplus: y is unconstrained -> x is constrained
         # reverts to identity if input > 20
-        x = F.softplus(y, threshold=self.threshold) + self.loc + 1e-6
+        x = F.softplus(y, threshold=self.threshold) + self.loc #+ 1e-6
         return x #torch.clamp(x, min=1e-6, max=None) #torch.log1p(torch.exp(y)) #torch.log(1 + torch.exp(y))
 
 class ScaledSoftplusInvTransform(Transform):
@@ -76,7 +76,7 @@ class ScaledSoftplusInvTransform(Transform):
 
     def inv(self, y): # softplus: y is unconstrained -> x is constrained
         # reverts to identity if input > 20
-        x = F.softplus(y - self.loc, threshold=self.threshold) + self.loc + 1e-6
+        x = F.softplus(y - self.loc, threshold=self.threshold) + self.loc #+ 1e-6
         return x #torch.clamp(x, min=1e-6, max=None) #torch.log1p(torch.exp(y)) #torch.log(1 + torch.exp(y))
 
 class LogitTransform(Transform):
@@ -102,7 +102,8 @@ class LogitTransform(Transform):
         finfo = torch.finfo(x.dtype)
         #x = LowerBound.apply(x, self.lower + finfo.tiny)
         #x = -LowerBound.apply(-x, -self.upper + finfo.tiny)
-        x = x.clamp(min=self.lower + finfo.tiny, max=self.upper - finfo.eps)
+        zero = x - x.detach()
+        x = x.clamp(min=self.lower + finfo.tiny, max=self.upper - finfo.eps).detach() + zero
         return x
 
 class TanhTransform(Transform):

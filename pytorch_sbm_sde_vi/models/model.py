@@ -61,6 +61,7 @@ class Model(nn.Module):
         x0_dist = D.transformed_distribution.TransformedDistribution(self.p_x0, self.transform)
         ll0 = x0_dist.log_prob(x[..., 0, :])     # log p(x0|theta), (num_samples, )
         #ll_t = torch.cat((ll0.unsqueeze(-1), ll), dim=-1) # (num_samples, T)
+        #print('Any nan LLs?', torch.any(torch.isnan(ll)))
 
         return ll.sum(-1) + ll0 #, ll_t
 
