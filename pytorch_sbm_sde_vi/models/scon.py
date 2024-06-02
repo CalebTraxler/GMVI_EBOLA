@@ -19,9 +19,8 @@ def arrhenius_temp_dep(parameter, temp, Ea, TEMP_REF) -> torch.Tensor:
     return decayed_parameter
 
 class SCON(Model):
-    def __init__(self, T, dt, obs_error_scale, x0_error_scale, temp_ref, temp_rise, diffusion_type, obs_CO2=True):
+    def __init__(self, T, dt, obs_error_scale, temp_ref, temp_rise, diffusion_type, obs_CO2=True):
         self.obs_error_scale = obs_error_scale
-        self.x0_error_scale = x0_error_scale
         self.temp_ref = temp_ref
         self.temp_rise = temp_rise
         self.diffusion_type = diffusion_type
