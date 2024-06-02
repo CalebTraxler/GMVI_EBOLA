@@ -840,8 +840,8 @@ class GaussMarkovCholeskyAnalytic(ADVI):
         unc_chol_diag, unc_chol_off = self.nat_to_unc(lambda_diag_post, lambda_off_post)
         if debug_mode:
             print('Adding noise to analytical init')
-            unc_chol_diag += torch.normal(mean=torch.zeros_like(unc_chol_diag, device=self.device), std=torch.tensor([0.1, 0.01, 0.01]))
-            unc_chol_off += torch.normal(mean=torch.zeros_like(unc_chol_off, device=self.device), std=torch.tensor([0.1, 0.01, 0.01]))
+            unc_chol_diag += torch.normal(mean=torch.zeros_like(unc_chol_diag, device=self.device), std=torch.tensor([0.01, 0.01, 0.01]))
+            unc_chol_off += torch.normal(mean=torch.zeros_like(unc_chol_off, device=self.device), std=torch.tensor([0.01, 0.01, 0.01]))
 
         self.chol_diag, self.chol_off = unc_chol_diag, unc_chol_off
         self.chol_diag.requires_grad = True     # (batch_size, T, D, D)
@@ -850,7 +850,7 @@ class GaussMarkovCholeskyAnalytic(ADVI):
         # Reset information (inv(covariance) * loc) parameters
         info = self.encode_eta(loc_prior, y, obs_idx, *lambda_tmp)
         if debug_mode:
-            info += torch.normal(mean=torch.zeros_like(info, device=self.device), std=torch.tensor([0.1, 0.01, 0.01]))
+            info += torch.normal(mean=torch.zeros_like(info, device=self.device), std=torch.tensor([0.01, 0.01, 0.01]))
 
         self.info = info
         self.info.requires_grad = True          # (batch_size, T, D)
@@ -979,20 +979,27 @@ class GaussMarkovCholeskyAnalytic(ADVI):
         base = dist.sample((num_samples, )).to(self.device)         # (num_samples, batch_size, T, D)
         sample = (cholesky(sigma[:, -1]) @ base[:, :, -1].unsqueeze(-1)).squeeze(-1) # (num_samples, batch_size, D)
         sample_list = [sample]                      # (T, )
+        marginal_sample_list = [sample]
         for t in range(self.T - 2, -1, -1):
             tmp = torch.linalg.solve(sigma[:, t+1], sigma_pair[:, t], left=False) # sigma_pair[t] @ torch.linalg.inv(sigma[t+1])
             sample = (tmp @ sample.unsqueeze(-1)).squeeze(-1) + \
                 (cholesky(sigma[:, t] - tmp @ sigma_pair[:, t].mT) @ base[:, :, t].unsqueeze(-1)).squeeze(-1)
+
+            marginal_sample = (cholesky(sigma[:, t]) @ base[:, :, t].unsqueeze(-1)).squeeze(-1)
+
             sample_list.append(sample)
+            marginal_sample_list.append(marginal_sample)
 
         # Set means
         unconstrained_samples = torch.stack(sample_list[::-1], dim=-2) + mu # (num_samples, batch_size, T, D)
+        unconstrained_marginal_samples = torch.stack(marginal_sample_list[::-1], dim=-2) + mu # (num_samples, batch_size, T, D)
         #print(unconstrained_samples[:, 22, [145, 146, 147]])
 
         # Constrain samples and compute log_abs_det_jacobian
         #samples = self.transform.inv(unconstrained_samples) # (num_samples, batch_size, T, D)
         #log_abs_det_jacobian = -self.transform.log_abs_det_jacobian(samples) # (num_samples, batch_size, T, D)
         samples, log_abs_det_jacobian = self.transform_log_abs_det_jacobian(unconstrained_samples, min_val, max_val)
+        marginal_samples, _ = self.transform_log_abs_det_jacobian(unconstrained_marginal_samples, min_val, max_val)
         #print(log_abs_det_jacobian.sum((-1, -2)).mean(0)) # torch.Size([50, 2, 151, 2])
 
         #mask = ~torch.isclose(log_abs_det_jacobian, log_abs_det_jacobian1)
@@ -1000,15 +1007,15 @@ class GaussMarkovCholeskyAnalytic(ADVI):
         #print(samples[mask], samples1[mask])
 
         # Return (samples, log_abs_det_jacobian) of shape (num_samples, batch_size, T, state_dim), (num_samples, batch_size)
-        return samples, log_abs_det_jacobian.sum((-1, -2))
+        return marginal_samples, samples, log_abs_det_jacobian.sum((-1, -2))
 
     def forward(self, batch_size, min_val=None, max_val=None):
         nat_params = self.nat_params()                       # (batch_size, T, D), (batch_size, T, D, D), (batch_size, T - 1, D, D)
         mean_params, mean_params1, entropy = self.expectations(nat_params) # ((batch_size, T, D), (batch_size, T, D, D), (batch_size, T - 1, D, D)), (batch_size, )
-        samples, log_abs_det_jacobian = self.rsample((mean_params, mean_params1), batch_size, min_val=min_val, max_val=max_val) # (num_samples, batch_size, T, D), (num_samples, batch_size)
+        marginal_samples, samples, log_abs_det_jacobian = self.rsample((mean_params, mean_params1), batch_size, min_val=min_val, max_val=max_val) # (num_samples, batch_size, T, D), (num_samples, batch_size)
         if samples is None:
             mean_params = log_abs_det_jacobian
-        return nat_params, mean_params, samples, log_abs_det_jacobian, entropy
+        return nat_params, mean_params, marginal_samples, samples, log_abs_det_jacobian, entropy
 
     def backward(self, loss, nat_params, mean_params, nat_grad=False, create_graph=False, retain_graph=False, scale=1.0):
         eta, neg_half_lambda_diag, neg_half_lambda_off = nat_params

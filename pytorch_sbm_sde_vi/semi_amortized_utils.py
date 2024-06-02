@@ -248,10 +248,10 @@ def infer(*args, **kwargs):
 
 # Full optimization manual (works for semi-amortized unrolled gradient)
 def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx, max_grad_norm=5.0,
-                    nat_grad=False, seed=None, train_mode=True, batch_size_prior=500, print_every=False,
+                    nat_grad=False, seed=None, train_mode=True, num_samples_prior=500, print_every=False,
                     debug_mode=False, skip_encode=False, theta_obs=None):
     if not skip_encode:
-        prior_features, obs_features = get_encoder_input(model, theta, y, num_samples=batch_size_prior, theta_obs=theta_obs)
+        prior_features, obs_features = get_encoder_input(model, theta, y, num_samples=num_samples_prior, theta_obs=theta_obs)
         # prior_features: (mu_x, cov_pair_x)
         # obs_features: (y, sigma_y)
         q_x.encode(obs_features, y_idx, theta=prior_features, debug_mode=debug_mode)
@@ -369,7 +369,8 @@ def calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None, min_x=None, m
             min_x = 1e-6
     
     # Sample x ~ q(x)
-    nat_params, mean_params, x, log_abs_det_jac_x, entropy_x = q_x(num_samples, min_x, max_x)
+    nat_params, mean_params, x_marginal, x, log_abs_det_jac_x, entropy_x = q_x(num_samples, min_x, max_x)
+
     eta, lambda_diag, lambda_off = nat_params
     mu, sigma, sigma_pair = mean_params
     #print(eta[0].mean(0), lambda_diag[0].mean(0), lambda_off[0].mean(0))
@@ -391,7 +392,7 @@ def calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None, min_x=None, m
     assert log_p_x.shape == (num_samples, batch_size)
     
     # Compute log p(y|x)
-    log_p_y = model.obs_log_prob(x, y, y_idx, theta, scale_obs=theta_obs)
+    log_p_y = model.obs_log_prob(x_marginal, y, y_idx, theta, scale_obs=theta_obs)
     assert log_p_y.shape == (num_samples, batch_size)
 
     # Compute negative ELBO loss

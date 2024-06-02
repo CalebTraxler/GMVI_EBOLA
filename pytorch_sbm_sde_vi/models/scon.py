@@ -292,8 +292,8 @@ class SCON(Model):
         # bias_beta.shape == (B, state_dim)
         # weight_obs.shape == (num_obs, obs_dim, state_dim)
 
-        alpha = self.calc_drift(x[..., :-1, :], weight_alpha[..., 1:, :, :], bias_alpha[1:, :])  # (num_samples, B, T-1, state_dim)
-        beta = self.calc_diffusion(x[..., :-1, :], weight_beta[..., 1:, :, :], bias_beta[..., 1:, :])                       # (num_samples, B, T-1, state_dim)
+        alpha = self.calc_drift(x[..., :-1, :], weight_alpha[..., :-1, :, :], bias_alpha[:-1, :])  # (num_samples, B, T-1, state_dim)
+        beta = self.calc_diffusion(x[..., :-1, :], weight_beta[..., :-1, :, :], bias_beta[..., :-1, :])                       # (num_samples, B, T-1, state_dim)
         loc = x[..., :-1, :] + alpha * self.dt
         scale = torch.sqrt(beta * self.dt)
         p_x = D.normal.Normal(loc=loc, scale=scale)

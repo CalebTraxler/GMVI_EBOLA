@@ -1,11 +1,13 @@
 import torch
 from torch import distributions as D
 from models import Model
-from advi_natgrad import SoftplusInvTransform
+from transform import SoftplusInvTransform
 
 class SIR(Model):
-    def __init__(self, T, dt):
-        super().__init__(T, dt, state_dim=2, obs_dim=2, transform=SoftplusInvTransform())
+    def __init__(self, T, dt, min_val=0.1):
+        transform = [D.transforms.AffineTransform(loc=-min_val, scale=1.0), D.transforms.SoftplusTransform(), D.transforms.AffineTransform(loc=min_val, scale=1.0)]
+        self.fix_obs_scale=True
+        super().__init__(T, dt, state_dim=2, obs_dim=2, transform=transform)
 
     def load_data(self, files):
         obs_file, theta_file, x0_file, init_file = files
@@ -44,11 +46,42 @@ class SIR(Model):
         #theta1, theta2, _ = [theta_i.squeeze(-1).exp() for theta_i in theta.split(1, dim=-1)] # (batch_size, 1)
         s, i = x.split(1, dim=-1) # (batch_size, T - 1, 1)
         theta1, theta2, _ = [theta_i.unsqueeze(-1).exp() + 1e-4 for theta_i in theta.split(1, dim=-1)] # (batch_size, 1, 1)
-        return torch.stack((torch.cat((theta1*s*i, -theta1*s*i), dim=-1),
+        return torch.stack((torch.cat((theta1*s*i + 1e-4, -theta1*s*i), dim=-1),
                             torch.cat((-theta1*s*i, theta1*s*i + theta2*i), dim=-1)), dim=-2)
 
-    def obs_log_prob(self, x, theta):
-        # x.shape == (num_samples, T, state_dim); state_dim: (susceptible, infectious)
-        # theta.shape == (num_samples, theta_dim); theta_dim: (log(theta1), log(theta2), log(obs_scale))
+    
+    def get_obs_sd(self, theta):
+        return theta[..., -1].exp().sqrt()
+
+    def obs_log_prob(self, x, y, y_idx, theta, scale_obs=None):
+        # x.shape == (batch_size, T, D) or (num_samples, batch_size, T, D)
+        # y.shape == (batch_size, num_obs, D) or (num_obs, D)
+        # y_idx.shape == (batch_size, num_obs) or (num_obs, )
+        # theta.shape == (batch_size, num_params) or (num_params, )
+        #print(y.mean(-1))
+
+        # Obtain loc parameter
+        if y_idx.ndim > 1:
+            batch_size, num_obs = y_idx.shape
+            batch_idx = torch.arange(batch_size, dtype=torch.int, device=self.device).unsqueeze(-1) * torch.ones(num_obs, dtype=torch.int, device=self.device)
+            loc = x[..., batch_idx, y_idx, :]
+        else:
+            loc = x[..., y_idx, :]
+        
+        # Obtain scale parameter
         _, _, obs_scale = [theta_i.unsqueeze(-1).exp() + 1e-4 for theta_i in theta.split(1, dim=-1)] # (batch_size, 1, 1)
-        return D.normal.Normal(loc=x[:, self.obs_idx, 1], scale=obs_scale).log_prob(self.data).sum(-1)
+        
+        #print(loc.shape, obs_scale.shape, y.shape)
+        p_y_base = D.normal.Normal(loc=loc, scale=obs_scale.sqrt())
+        p_y = D.transformed_distribution.TransformedDistribution(p_y_base, self.transform)
+        log_p_y_t = p_y.log_prob(y).sum((-1))
+        if not torch.all(torch.isfinite(log_p_y_t)):
+            print(torch.all(torch.isfinite(loc)), torch.all(torch.isfinite(obs_scale)), torch.all(y > 1))
+
+        return log_p_y_t.sum(-1) #, log_p_y_t
+
+#     def obs_log_prob(self, x, theta):
+#         # x.shape == (num_samples, T, state_dim); state_dim: (susceptible, infectious)
+#         # theta.shape == (num_samples, theta_dim); theta_dim: (log(theta1), log(theta2), log(obs_scale))
+#         _, _, obs_scale = [theta_i.unsqueeze(-1).exp() + 1e-4 for theta_i in theta.split(1, dim=-1)] # (batch_size, 1, 1)
+#         return D.normal.Normal(loc=x[:, self.obs_idx, 1], scale=obs_scale).log_prob(self.data).sum(-1)

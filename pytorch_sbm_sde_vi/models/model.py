@@ -60,6 +60,8 @@ class Model(nn.Module):
         ll = x_dist.log_prob(x[..., 1:, :])     # log p(x_1:T|x0, theta), (num_samples, T - 1)
         x0_dist = D.transformed_distribution.TransformedDistribution(self.p_x0, self.transform)
         ll0 = x0_dist.log_prob(x[..., 0, :])     # log p(x0|theta), (num_samples, )
+        if ll0.ndim > 1:
+            ll0 = ll0.sum(-1)
         #ll_t = torch.cat((ll0.unsqueeze(-1), ll), dim=-1) # (num_samples, T)
         #print('Any nan LLs?', torch.any(torch.isnan(ll)))
 
@@ -148,11 +150,12 @@ class Model(nn.Module):
         x_prev = x_dist.sample((num_samples, )).to(self.device)
         x[:, 0, :] = x_prev
         for t in range(1, self.N):
+            x_prev = x_prev.unsqueeze(1)
             loc = x_prev + self.alpha(x_prev, theta) * self.dt
             cov = self.beta(x_prev, theta) * self.dt
             x_base = D.multivariate_normal.MultivariateNormal(loc=loc, covariance_matrix=cov)
             x_dist = D.transformed_distribution.TransformedDistribution(x_base, self.transform)
-            x_prev = x_dist.sample().to(self.device)
+            x_prev = x_dist.sample().to(self.device)[:,0]
             x[:, t, :] = x_prev
         out.append(x)
 
@@ -172,7 +175,7 @@ class Model(nn.Module):
             obs_idx = None
 
         if obs_idx is not None:
-            theta_obs = theta[..., -1]
+            theta_obs = self.get_obs_sd(theta)
 
             # Sample y
             y = []
@@ -184,6 +187,6 @@ class Model(nn.Module):
                 p_y = D.transformed_distribution.TransformedDistribution(p_y_base, self.transform)
                 y_sample = p_y.sample().to(self.device) + 1e-6
                 y.append(y_sample) # (num_obs, obs_dim)
-            out.extend([y, obs_idx])
+            out.extend([torch.stack(y), torch.stack(obs_idx)])
         
         return out  # (num_samples, T, state_dim)

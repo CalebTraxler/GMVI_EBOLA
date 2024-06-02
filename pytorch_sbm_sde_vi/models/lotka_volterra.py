@@ -1,7 +1,7 @@
 import torch
 from torch import distributions as D
 from models import Model
-from advi_natgrad import SoftplusInvTransform
+from transform import SoftplusInvTransform
 
 class LotkaVolterra(Model):
     def __init__(self, T, dt, min_val=1.0):
@@ -28,6 +28,9 @@ class LotkaVolterra(Model):
         beta = torch.stack((torch.cat((theta1*u + theta2*u*v + 1e-4, -theta2*u*v), dim=-1),
                             torch.cat((-theta2*u*v, theta3*v + theta2*u*v + 1e-4), dim=-1)), dim=-2)
         return beta
+    
+    def get_obs_sd(self, theta):
+        return theta[..., -1]
 
     def obs_log_prob(self, x, y, y_idx, theta, scale_obs=None):
         # x.shape == (batch_size, T, D) or (num_samples, batch_size, T, D)
