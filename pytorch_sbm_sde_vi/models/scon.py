@@ -19,15 +19,18 @@ def arrhenius_temp_dep(parameter, temp, Ea, TEMP_REF) -> torch.Tensor:
     return decayed_parameter
 
 class SCON(Model):
-    def __init__(self, T, dt, obs_error_scale, temp_ref, temp_rise, diffusion_type, obs_CO2=True):
-        self.obs_error_scale = obs_error_scale
+    def __init__(self, T, dt, temp_ref, temp_rise, diffusion_type, obs_every, 
+                 obs_error_scale, fix_obs_scale, obs_CO2=True, p_x0=None, p_theta=None):
         self.temp_ref = temp_ref
         self.temp_rise = temp_rise
         self.diffusion_type = diffusion_type
+        self.obs_every = obs_every
+        self.obs_error_scale = obs_error_scale
         self.obs_CO2 = obs_CO2
         obs_dim = 4 if self.obs_CO2 else 3
-        transform = [D.transforms.SoftplusTransform()] if diffusion_type == 'SS' else None
-        super().__init__(T, dt, state_dim=3, obs_dim=obs_dim, transform=transform) #SoftplusInvTransform(1.0) IdentityTransform()
+        transform = [D.transforms.SoftplusTransform()] if diffusion_type == 'SS' else [D.transforms.ComposeTransform([])]
+        super().__init__(T, dt, state_dim=3, obs_dim=obs_dim, transform=transform,
+                         p_x0=p_x0, p_theta=p_theta, fix_obs_scale=fix_obs_scale)
 
         self.times = torch.linspace(0, T, self.N).to(self.device)
         self.i_S = self.calc_i_S().to(self.device)
@@ -142,12 +145,11 @@ class SCON(Model):
             C1 = torch.stack([(1 - theta['a_SD']) * k_S[::self.obs_every],
                               (1 - theta['a_DS']) * k_D[::self.obs_every],
                               (1 - theta['a_M']) * k_M[::self.obs_every]]).unsqueeze(0).permute((2, 0, 1)) # (N, 1, 3) 
-            weight_obs = torch.cat((C0, C1), dim=1) # (num_obs, 4, 3)
-            assert weight_obs.shape == (batch_size, num_obs, self.obs_dim, self.state_dim)
+            self.weight_obs = torch.cat((C0, C1), dim=1) # (num_obs, 4, 3)
         else:
-            weight_obs = torch.eye(self.state_dim, device=self.device) # (3, 3)
+            self.weight_obs = torch.eye(self.state_dim, device=self.device) # (3, 3)
 
-        return weight_alpha, bias_alpha, weight_beta, bias_beta, weight_obs
+        return weight_alpha, bias_alpha, weight_beta, bias_beta
 
     def calc_drift(self, x, weight_alpha, bias_alpha): # alpha == (B, T-1, D, D)
         # x.shape == (num_samples, B, T, D) or (num_samples, B, D)
@@ -163,19 +165,23 @@ class SCON(Model):
         #return torch.clamp(beta, min=1e-6, max=None)
         return straight_through(torch.clamp, beta, min=1e-6, max=None)
 
+    def get_obs_sd(self, theta):
+        return torch.tensor(self.obs_error_scale)
+
     def sample(self, num_samples, theta=None, obs=False):
         # Sample theta
         out = []
         if theta is None:
             theta = self.p_theta.sample((num_samples, )).to(self.device) # (num_samples, num_params)
             out.append(theta)
+
         theta_dict = {self.param_names[i]: theta[:, i].unsqueeze(-1) for i in range(len(self.param_names))}
-        weight_alpha, bias_alpha, weight_beta, bias_beta, weight_obs = self.calc_params(theta_dict)
+        weight_alpha, bias_alpha, weight_beta, bias_beta = self.calc_params(theta_dict)
 
         # Sample x_0
         x = torch.zeros((num_samples, self.N, self.state_dim), device=self.device)
-        x_prev = self.p_x0.sample((num_samples, )).to(self.device)
-        #print(x_prev.shape)
+        x_dist = D.transformed_distribution.TransformedDistribution(self.p_x0, self.transform)
+        x_prev = x_dist.sample((num_samples, )).to(self.device)
         x[:, 0, :] = x_prev
 
         # Sample x_t
@@ -185,117 +191,41 @@ class SCON(Model):
             loc = x_prev + alpha*self.dt
             scale = torch.sqrt(beta*self.dt)
             #print(loc.shape, scale.shape)
-            #p_x = TruncatedNormal(loc=loc, scale=scale, a=0, b=float('inf'))
-            p_x = D.normal.Normal(loc=loc, scale=scale)
-            x_prev = p_x.sample().to(self.device)
+            x_base = D.normal.Normal(loc=loc, scale=scale)
+            x_dist = D.transformed_distribution.TransformedDistribution(x_base, self.transform)
+            x_prev = x_dist.sample().to(self.device)
             x[:, t, :] = x_prev
         out.append(x) # (batch_size, T, state_dim)
 
         # Sample y
         if obs:
-            loc_y = torch.matmul(weight_obs, x[:, ::self.obs_every].unsqueeze(-1)).squeeze(-1) # (num_samples, num_obs, obs_dim)
+            loc_y = torch.matmul(self.weight_obs, x[:, ::self.obs_every].unsqueeze(-1)).squeeze(-1) # (num_samples, num_obs, obs_dim)
             num_obs = len(self.times[::self.obs_every])
-            scale_y = self.obs_error_scale * loc_y.mean(1) # (batch_size, state_dim)
-            assert loc_y.shape == (num_samples, num_obs, self.obs_dim) and scale_y.shape == (num_samples, self.obs_dim)
-            p_y = D.normal.Normal(loc=loc_y, scale=scale_y.unsqueeze(1)) # (num_samples, num_obs, obs_dim)
+            sigma_y = self.get_obs_sd(theta)
+            scale_y = sigma_y if self.fix_obs_scale else loc_y * sigma_y # (batch_size, num_obs, state_dim)
+            p_y = D.normal.Normal(loc=loc_y, scale=scale_y) # (num_samples, num_obs, obs_dim)
             y = p_y.sample().to(self.device)
             y_idx = torch.arange(0, self.N, self.obs_every, device=self.device) * torch.ones((num_samples, 1), dtype=int, device=self.device) # (num_samples, num_obs)
-            assert  y.shape == (num_samples, num_obs, self.obs_dim)
-            out.extend([y, y_idx, scale_y])
+            out.extend([y, y_idx])
 
         return out
-
-    """
-    def calc_k(self, theta, temps):
-        k_S = arrhenius_temp_dep(theta['k_S_ref'], temps, theta['Ea_S'], self.temp_ref) #Apply vectorized temperature-dependent transformation to k_S_ref.
-        k_D = arrhenius_temp_dep(theta['k_D_ref'], temps, theta['Ea_D'], self.temp_ref) #Apply vectorized temperature-dependent transformation to k_D_ref.
-        k_M = arrhenius_temp_dep(theta['k_M_ref'], temps, theta['Ea_M'], self.temp_ref) #Apply vectorized temperature-dependent transformation to k_M_ref.
-        return k_S, k_D, k_M
-
-    def calc_CO2(self, x, y_idx, theta): # a set of x samples associated with a single obs sequence y
-        if y_idx is None: y_idx = torch.arange(self.N)
-        SOC, DOC, MBC = [tmp.squeeze(-1) for tmp in torch.chunk(x[:, y_idx, :], self.state_dim, -1)]
-        k_S, k_D, k_M = self.calc_k(theta, self.temps[y_idx])
-        CO2 = (k_S * SOC * (1 - theta['a_SD'])) + (k_D * DOC * (1 - theta['a_DS'])) + (k_M * MBC * (1 - theta['a_M']))
-        return CO2 # (num_samples, num_obs)
-
-    def alpha(self, x, theta, i_S, i_D, k_S, k_D, k_M):
-        # x.shape == (batch_size, T, state_dim) or (batch_size, T - 1, state_dim) or (batch_size, state_dim)
-        SOC, DOC, MBC = [tmp.squeeze(-1) for tmp in torch.chunk(x, self.state_dim, -1)]
-
-        #Drift is calculated.
-        drift_SOC = i_S + theta['a_DS'] * k_D * DOC + theta['a_M'] * theta['a_MSC'] * k_M * MBC - k_S * SOC
-        drift_DOC = i_D + theta['a_SD'] * k_S * SOC + theta['a_M'] * (1 - theta['a_MSC']) * k_M * MBC - (theta['u_M'] + k_D) * DOC
-        drift_MBC = theta['u_M'] * DOC - k_M * MBC
-        drift_list = [drift_SOC, drift_DOC, drift_MBC]
-
-        #Compute CO2.
-        #CO2 = (k_S_full * SOC_full * (1 - theta['a_SD'])) + (k_D_full * DOC_full * (1 - theta['a_DS'])) + (k_M_full * MBC_full * (1 - theta['a_M']))
-
-        return torch.stack(drift_list, -1) #, CO2 # (batch_size, N-1, state_dim), (batch_size, N, 1)
-
-    def beta(self, x, theta, diffusion_matrix=False):
-        if self.diffusion_type == 'C':
-            diffusion_SOC = theta['c_SOC']
-            diffusion_DOC = theta['c_DOC']
-            diffusion_MBC = theta['c_MBC']
-        elif self.diffusion_type == 'SS':
-            print('SS diffusion')
-            SOC, DOC, MBC = torch.chunk(x, self.state_dim, -1)
-            diffusion_SOC = SOC * theta['s_SOC']
-            diffusion_DOC = DOC * theta['s_DOC']
-            diffusion_MBC = MBC * theta['s_MBC']
-
-        diffusion_list = [diffusion_SOC, diffusion_DOC, diffusion_MBC]
-        #diffusion_sqrt = torch.sqrt(LowerBound.apply(torch.cat(torch.atleast_1d(diffusion_list), -1), 1e-8))
-        diffusion_sqrt = torch.sqrt(torch.cat(torch.atleast_1d(diffusion_list), -1))
-    
-        if diffusion_matrix:
-            return torch.diag_embed(diffusion_sqrt) # (batch_size, 1 or N-1, state_dim, state_dim)
-        else:
-            return diffusion_sqrt # (batch_size, 1 or N-1, state_dim)
-    
-    def sde_log_prob(self, x, theta): # log p(x|theta)
-        # x.shape == (batch_size, T, state_dim), theta.shape == (batch_size, num_params)
-        k_S, k_D, k_M = self.calc_k(theta, self.temps[1:])
-
-        alpha = self.alpha(x[:, :-1, :], theta, self.i_S[1:], self.i_D[1:], k_S, k_D, k_M)
-        beta = self.beta(x[:, :-1, :], theta) # (state_dim, ) if SCON-C
-        loc = x[:, :-1, :] + alpha * self.dt
-        scale = beta * math.sqrt(self.dt)
-        p_x = D.normal.Normal(loc=loc, scale=scale)
-
-        # Compute log p(x|theta) = log p(x_1:T|x0, theta) + log p(x0|theta)
-        ll = p_x.log_prob(x[:, 1:, :]).sum((-2, -1))     # log p(x_1:T|x0, theta)
-        ll += self.p_x0.log_prob(x[:, 0, :]).sum(-1)     # log p(x0|theta)
-
-        return ll
-
-    def obs_log_prob(self, x, y, y_idx, theta): # log p(y|x, theta)
-        if self.obs_CO2:
-            CO2 = self.calc_CO2(x, y_idx, theta) # (num_samples, num_obs)
-            loc = torch.cat((x[:, y_idx, :], CO2.unsqueeze(-1)), -1) # (num_samples, num_obs, obs_dim)
-        else:
-            loc = x[:, y_idx, :]
-        p_y = D.normal.Normal(loc=loc, scale=self.obs_scale)
-        return p_y.log_prob(y).sum((-2, -1)) # y.shape == (num_obs, obs_dim), return (num_samples, )
-    """
 
     def sde_log_prob(self, x, theta): # log p(x|theta)
         # x.shape == (num_samples, B, T, state_dim), theta.shape == (B, num_params)
         theta_dict = {self.param_names[i]: theta[..., i].unsqueeze(-1) for i in range(len(self.param_names))}
-        weight_alpha, bias_alpha, weight_beta, bias_beta, weight_obs = self.calc_params(theta_dict)
+        weight_alpha, bias_alpha, weight_beta, bias_beta = self.calc_params(theta_dict)
         # weight_alpha.shape == (B, T, state_dim, state_dim)
         # bias_alpha.shape == (T, state_dim)
         # weight_beta.shape == (state_dim, state_dim)
         # bias_beta.shape == (B, state_dim)
         # weight_obs.shape == (num_obs, obs_dim, state_dim)
 
-        alpha = self.calc_drift(x[..., :-1, :], weight_alpha[..., :-1, :, :], bias_alpha[:-1, :])  # (num_samples, B, T-1, state_dim)
-        beta = self.calc_diffusion(x[..., :-1, :], weight_beta[..., :-1, :, :], bias_beta[..., :-1, :])                       # (num_samples, B, T-1, state_dim)
+        alpha = self.calc_drift(x[..., :-1, :], weight_alpha[..., 1:, :, :], bias_alpha[1:, :])  # (num_samples, B, T-1, state_dim)
+        beta = self.calc_diffusion(x[..., :-1, :], weight_beta[..., 1:, :, :], bias_beta[..., 1:, :])                       # (num_samples, B, T-1, state_dim)
         loc = x[..., :-1, :] + alpha * self.dt
         scale = torch.sqrt(beta * self.dt)
-        p_x = D.normal.Normal(loc=loc, scale=scale)
+        x_base = D.normal.Normal(loc=loc, scale=scale)
+        p_x = D.transformed_distribution.TransformedDistribution(x_base, self.transform)
 
         # Compute log p(x|theta) = log p(x_1:T|x0, theta) + log p(x0|theta)
         log_prob = p_x.log_prob(x[..., 1:, :]).sum((-1, -2))        # log p(x_1:T|x0, theta) (num_samples, B)
@@ -305,19 +235,14 @@ class SCON(Model):
 
         return log_prob #, weight_alpha, bias_alpha #, weight_obs # log_obs.shape == scalar
 
-    def obs_log_prob(self, x, y, y_idx, theta, weight_obs=None, scale_obs=None): # log p(y|x, theta)
-        #print(y.mean(-1))
-        # weight_obs.shape == (num_obs, self.obs_dim, self.state_dim)
-        # x.shape == (num_samples, batch_size, num_obs, state_dim)
-        if weight_obs is None:
-            weight_obs = torch.eye(self.state_dim, device=self.device)
-        if scale_obs is None:
-            scale_obs = self.scale_y
+    def obs_log_prob(self, x, y, y_idx, theta): # log p(y|x, theta)
+        loc_y = torch.matmul(self.weight_obs, x[..., ::self.obs_every, :].unsqueeze(-1)).squeeze(-1) # (num_obs, obs_dim)
 
-        loc_y = torch.matmul(weight_obs, x[..., ::self.obs_every, :].unsqueeze(-1)).squeeze(-1) # (num_obs, obs_dim)
-        num_obs = len(self.times[::self.obs_every])
-        #print(loc_y.shape, scale_obs.shape, loc_y.mean((0, -1)), scale_obs.mean(-1))
-        p_y = D.normal.Normal(loc=loc_y, scale=scale_obs) # (num_samples, batch_size, num_obs, obs_dim)
+        sigma_y = self.get_obs_sd(theta)
+        scale_y = sigma_y if self.fix_obs_scale else loc_y * sigma_y # (batch_size, num_obs, state_dim)
+
+        p_y_base = D.normal.Normal(loc=loc_y, scale=scale_y) # (num_samples, batch_size, num_obs, obs_dim)
+        p_y = D.transformed_distribution.TransformedDistribution(p_y_base, self.transform)
         log_probs = p_y.log_prob(y).sum((-1, -2))
         #print(p_y.log_prob(y).mean((0, -1)))
         return log_probs # (num_samples, batch_size)

@@ -32,7 +32,7 @@ class LotkaVolterra(Model):
     def get_obs_sd(self, theta):
         return theta[..., -1]
 
-    def obs_log_prob(self, x, y, y_idx, theta, scale_obs=None):
+    def obs_log_prob(self, x, y, y_idx, theta):
         # x.shape == (batch_size, T, D) or (num_samples, batch_size, T, D)
         # y.shape == (batch_size, num_obs, D) or (num_obs, D)
         # y_idx.shape == (batch_size, num_obs) or (num_obs, )

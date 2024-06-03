@@ -130,12 +130,6 @@ def block_trid_matmul(diag, off, x): # (T, D, D), (T-1, D, D), (T, D) => (T, D)
 
     return (tmp_left @ tmp_right.unsqueeze(-1)).squeeze()
 
-# Test block_trid_matmul correctness against dense matmul
-#def block_trid_matmul1(diag, off, x, upper=True):
-#    a, b = x.shape
-#    mat_dense = vec_to_trid(diag, off, upper=upper)
-#    return (mat_dense @ x.reshape(-1)).reshape((a, b))
-
 # Maps Lambda (NOT -0.5 Lambda) -> unconstrained Cholesky of Lambda
 def nat_to_unc(lambda_diag, lambda_off):
     # Calculate (constrained) chol_diag and chol_off
@@ -156,39 +150,6 @@ def cholesky(x):
         print('Warning: Input not PD, forcing Cholesky, eigvals <= 0:', eigvals[eigvals <= 0])
         return torch.linalg.cholesky_ex(x)[0]
 
-# Older version of get_prior_features
-def get_prior_features1(model, theta, num_samples):
-    batch_size, param_dim = theta.shape
-    state_dim, T = model.state_dim, model.N
-    theta_tmp = (theta * torch.ones((num_samples, 1, 1), device=device)).reshape((-1, param_dim))                            # (num_samples * batch_size, param_dim)
-    x = model.sample(num_samples * batch_size, theta_tmp)[0].reshape((num_samples, batch_size, T, state_dim)) # (num_samples, batch_size, T, D)
-    
-    # Prior mean
-    prior_loc = torch.mean(x, 0)                             # (batch_size, T, D)    
-    
-    # Prior covariance of neighboring states
-    batched_cov = torch.vmap(torch.cov)                      # (*M, D, S) -> (*M, D, D)
-    x_tmp = torch.cat((x[..., :-1, :], x[..., 1:, :]), dim=-1) # (num_samples, batch_size, T-1, 2D)
-    x_tmp = x_tmp.permute((1, 2, 3, 0)).reshape((-1, 2*state_dim, num_samples)) # (batch_size * (T-1), 2D, num_samples)
-    prior_cov = batched_cov(x_tmp).reshape((batch_size, T-1, 2*state_dim, 2*state_dim)) # (batch_size, T-1, 2D, 2D)
-    cov_prior_diag = torch.cat((prior_cov[..., :state_dim, :state_dim],
-                                prior_cov[..., -1, state_dim:, state_dim:].unsqueeze(-3)), dim=-3) # (batch_size, T, D, D)
-    cov_prior_off = torch.cat((torch.zeros((batch_size, 1, state_dim, state_dim)),
-                               prior_cov[..., state_dim:, :state_dim]), dim=-3)  # (batch_size, T, D, D)
-    
-    # Turn covariance -> Cholesky(Lambda)
-    #precision_prior_diag, precision_prior_off = block_trid_inv(cov_prior_diag, cov_prior_off)
-    #chol_prior_diag, chol_prior_off = block_chol(precision_prior_diag, precision_prior_off)
-    #chol_prior_diag = LowerCholeskyTransform(SoftplusTransform()).inv(chol_prior_diag)
-    #chol_prior_off = torch.cat((chol_prior_off, torch.zeros((batch_size, 1, state_dim, state_dim))), dim=-3) # (batch_size, T, D, D)
-
-    # Concatenate into feature vectors
-    features = torch.cat((prior_loc,
-                          cov_prior_diag.reshape(batch_size, T, -1),
-                          cov_prior_off.reshape(batch_size, T, -1)), dim=-1) # (batch_size, T, D+2D^2)
-    assert features.shape == (batch_size, T, state_dim + 2*state_dim**2)
-    return features
-
 # Get prior features by sampling from the prior and computing empirical statistics
 def get_prior_features(model, theta, num_samples):
     batch_size, param_dim = theta.shape
@@ -206,17 +167,19 @@ def get_prior_features(model, theta, num_samples):
     return loc_prior, cov_pair_prior
 
 # Get obs features: (y, sigma_y) - assumes sigma_y is known
-def get_obs_features(y, theta, sigma_obs=None):
+def get_obs_features(y, theta, model):
     batch_size, num_obs, obs_dim = y.shape
-    if sigma_obs is None:
-        sigma_obs = theta[..., -1].reshape((-1, 1, 1)) * torch.ones((batch_size, num_obs, obs_dim), device=device)  # (batch_size, num_obs, obs_dim)
+    if model.fix_obs_scale:
+        sigma_obs = model.get_obs_sd(theta).reshape((-1, 1, 1)) * torch.ones((batch_size, num_obs, obs_dim), device=device)
+    else:
+        sigma_obs = model.get_obs_sd(theta).reshape((-1, 1, 1)) * y  # (batch_size, num_obs, obs_dim)
     assert sigma_obs.shape == (batch_size, num_obs, obs_dim)
     return (y, sigma_obs) # (y, sigma_y)
 
 # Get neural network encoder input: prior features, obs features
-def get_encoder_input(model, theta, y, num_samples=500, theta_obs=None):
+def get_encoder_input(model, theta, y, num_samples=500):
     prior_features = get_prior_features(model, theta, num_samples) # (batch_size, T, D+2D^2)
-    obs_features = get_obs_features(y, theta, theta_obs)                      # (batch_size, T, D+1)
+    obs_features = get_obs_features(y, theta, model)                      # (batch_size, T, D+1)
     return prior_features, obs_features
 
 # Sample time steps with available observations
@@ -247,11 +210,11 @@ def infer(*args, **kwargs):
     return infer_man_optim(*args, **kwargs)
 
 # Full optimization manual (works for semi-amortized unrolled gradient)
-def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx, max_grad_norm=5.0,
+def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx, max_grad_norm=None,
                     nat_grad=False, seed=None, train_mode=True, num_samples_prior=500, print_every=False,
-                    debug_mode=False, skip_encode=False, theta_obs=None):
+                    debug_mode=False, skip_encode=False):
     if not skip_encode:
-        prior_features, obs_features = get_encoder_input(model, theta, y, num_samples=num_samples_prior, theta_obs=theta_obs)
+        prior_features, obs_features = get_encoder_input(model, theta, y, num_samples=num_samples_prior)
         # prior_features: (mu_x, cov_pair_x)
         # obs_features: (y, sigma_y)
         q_x.encode(obs_features, y_idx, theta=prior_features, debug_mode=debug_mode)
@@ -272,7 +235,7 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
     batch_size = y.shape[0]
     for jt in range(infer_iters + 1):
         #print(jt)
-        loss, nat_params, mean_params = calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None, theta_obs=theta_obs)
+        loss, nat_params, mean_params = calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None)
         if loss is None:
             return None, (loss_hist, nat_params, mean_params)
         loss_hist.append(loss.item())
@@ -296,9 +259,9 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
 # Full optimization using Torch optimizer (potentially doesn't work for semi-amortized unrolled gradient)
 def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx, max_grad_norm=5.0,
                       nat_grad=False, seed=None, train_mode=True, batch_size_prior=500, print_every=False,
-                      debug_mode=False, skip_encode=False, theta_obs=None):
+                      debug_mode=False, skip_encode=False):
     if not skip_encode:
-        prior_features, obs_features = get_encoder_input(model, theta, y, num_samples=batch_size_prior, theta_obs=theta_obs)
+        prior_features, obs_features = get_encoder_input(model, theta, y, num_samples=batch_size_prior)
         # prior_features: (mu_x, cov_pair_x)
         # obs_features: (y, sigma_y)
         q_x.encode(obs_features, y_idx, theta=prior_features, debug_mode=debug_mode)    
@@ -331,7 +294,7 @@ def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, 
         #print(jt)
         optimizer.zero_grad()
 
-        loss, nat_params, mean_params = calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None, theta_obs=theta_obs)
+        loss, nat_params, mean_params = calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None)
         if loss is None:
             return None, (loss_hist, nat_params, mean_params)
         loss_hist.append(loss.item())
@@ -357,7 +320,7 @@ def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, 
             
     return loss, loss_hist, q_x_init #, drift_weights, drift_biases
 
-def calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None, min_x=None, max_x=None, theta_obs=None):
+def calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None, min_x=None, max_x=None):
     if seed is not None:
         torch.manual_seed(seed)
     batch_size = y.shape[0]
@@ -392,7 +355,7 @@ def calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None, min_x=None, m
     assert log_p_x.shape == (num_samples, batch_size)
     
     # Compute log p(y|x)
-    log_p_y = model.obs_log_prob(x_marginal, y, y_idx, theta, scale_obs=theta_obs)
+    log_p_y = model.obs_log_prob(x_marginal, y, y_idx, theta)
     assert log_p_y.shape == (num_samples, batch_size)
 
     # Compute negative ELBO loss
