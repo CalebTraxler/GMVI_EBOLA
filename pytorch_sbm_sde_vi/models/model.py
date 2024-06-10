@@ -15,6 +15,7 @@ class Model(nn.Module):
         self.p_x0 = p_x0
         self.p_theta = p_theta
         self.fix_obs_scale = fix_obs_scale
+        self.weight_obs = torch.eye(self.state_dim)
         #self.init_mean = None
         #self.init_stddev = None
 
@@ -60,10 +61,8 @@ class Model(nn.Module):
         ll = x_dist.log_prob(x[..., 1:, :])     # log p(x_1:T|x0, theta), (num_samples, T - 1)
         x0_dist = D.transformed_distribution.TransformedDistribution(self.p_x0, self.transform)
         ll0 = x0_dist.log_prob(x[..., 0, :])     # log p(x0|theta), (num_samples, )
-        if ll0.ndim > 1:
+        if ll0.ndim == ll.ndim:
             ll0 = ll0.sum(-1)
-        #ll_t = torch.cat((ll0.unsqueeze(-1), ll), dim=-1) # (num_samples, T)
-        #print('Any nan LLs?', torch.any(torch.isnan(ll)))
 
         return ll.sum(-1) + ll0 #, ll_t
 

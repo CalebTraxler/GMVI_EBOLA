@@ -75,9 +75,9 @@ class GaussMarkovCholeskyAnalytic(ADVI):
 
         return unconstrained_chol_diag, chol_off
 
-    def encode_lambda(self, cov_pair_prior, sigma_obs, obs_idx):
+    def encode_lambda(self, cov_pair_prior, sigma_obs, weight_obs, obs_idx):
         # cov_pair_prior.shape == (batch_size, T - 1, 2D*2D)
-        # sigma_obs.shape == (batch_size, num_obs)
+        # sigma_obs.shape == (batch_size, num_obs, obs_dim)
         batch_size, num_obs, obs_dim = sigma_obs.shape
 
         # Prior contribution: Lambda_x = inv(Cov_x)
@@ -88,7 +88,8 @@ class GaussMarkovCholeskyAnalytic(ADVI):
 
         # Obs contribution: Lambda_y = inv(Cov_y)
         #sigma_obs = sigma_obs.unsqueeze(-1) # (batch_size, num_obs, obs_dim)
-        lambda_diag_obs = torch.diag_embed(torch.ones([], device=self.device) / sigma_obs**2) # (B, num_obs, D, D)
+        lambda_diag_obs_base = torch.diag_embed(torch.ones([], device=self.device) / sigma_obs**2) # (B, num_obs, D, D)
+        lambda_diag_obs = weight_obs.swapaxes(-1,-2) @ lambda_diag_obs_base @ weight_obs
 
         # Lambda = Cholesky_inv(diag_x, off_x) + Cholesky_inv(diag_y)
         lambda_diag_post = lambda_diag_prior * torch.ones((batch_size, 1, 1, 1), device=self.device) # (batch_size, T, D, D)
@@ -97,9 +98,9 @@ class GaussMarkovCholeskyAnalytic(ADVI):
         lambda_diag_post[row_idx, obs_idx] += lambda_diag_obs
         assert torch.all(constraints.positive_definite.check(lambda_diag_post))
 
-        return lambda_diag_post, lambda_off_post, (lambda_diag_prior, lambda_off_prior, lambda_diag_obs, row_idx)
+        return lambda_diag_post, lambda_off_post, (lambda_diag_prior, lambda_off_prior, lambda_diag_obs_base, row_idx)
 
-    def encode_eta(self, loc_prior, y, obs_idx, lambda_diag_prior, lambda_off_prior, lambda_diag_obs, row_idx):
+    def encode_eta(self, loc_prior, y, obs_idx, weight_obs, lambda_diag_prior, lambda_off_prior, lambda_diag_obs, row_idx):
         # loc_prior.shape == (batch_size, T, D)
         # y.shape == (batch_size, num_obs, D)
         batch_size, num_obs, _ = y.shape
@@ -108,8 +109,8 @@ class GaussMarkovCholeskyAnalytic(ADVI):
         batched_block_trid_matmul = torch.vmap(block_trid_matmul)
         eta_prior = batched_block_trid_matmul(lambda_diag_prior, lambda_off_prior, loc_prior) # (T, D)
         
-        # Obs contribution: Lambda_y y
-        eta_obs = (lambda_diag_obs @ y.unsqueeze(-1)).squeeze(-1) # (batch_size, num_obs, state_dim)
+        # Obs contribution: C^T Lambda_y y
+        eta_obs = (weight_obs.swapaxes(-1,-2) @ lambda_diag_obs @ y.unsqueeze(-1)).squeeze(-1) # (batch_size, num_obs, state_dim)
         
         # eta = Lambda_x mu_x + Lambda_y mu_y
         eta_post = eta_prior * torch.ones((batch_size, 1, 1), device=self.device) # (batch_size, T, D)
@@ -122,24 +123,18 @@ class GaussMarkovCholeskyAnalytic(ADVI):
         # obs_idx.shape == (batch_size, num_obs)
         # theta: (mu_x, cov_pair_x)
         loc_prior, cov_pair_prior = theta
-        y, sigma_obs = data
+        y, sigma_obs, weight_obs = data
 
         # Reset precision (inv(covariance)) parameters
-        lambda_diag_post, lambda_off_post, lambda_tmp = self.encode_lambda(cov_pair_prior, sigma_obs, obs_idx)
+        lambda_diag_post, lambda_off_post, lambda_tmp = self.encode_lambda(cov_pair_prior, sigma_obs, weight_obs, obs_idx)
         unc_chol_diag, unc_chol_off = self.nat_to_unc(lambda_diag_post, lambda_off_post)
-        if debug_mode:
-            print('Adding noise to analytical init')
-            unc_chol_diag += torch.normal(mean=torch.zeros_like(unc_chol_diag, device=self.device), std=torch.tensor([0.01, 0.01, 0.01]))
-            unc_chol_off += torch.normal(mean=torch.zeros_like(unc_chol_off, device=self.device), std=torch.tensor([0.01, 0.01, 0.01]))
 
         self.chol_diag, self.chol_off = unc_chol_diag, unc_chol_off
         self.chol_diag.requires_grad = True     # (batch_size, T, D, D)
         self.chol_off.requires_grad = True      # (batch_size, T - 1, D, D)
 
         # Reset information (inv(covariance) * loc) parameters
-        info = self.encode_eta(loc_prior, y, obs_idx, *lambda_tmp)
-        if debug_mode:
-            info += torch.normal(mean=torch.zeros_like(info, device=self.device), std=torch.tensor([0.01, 0.01, 0.01]))
+        info = self.encode_eta(loc_prior, y, obs_idx, weight_obs, *lambda_tmp)
 
         self.info = info
         self.info.requires_grad = True          # (batch_size, T, D)
@@ -268,20 +263,17 @@ class GaussMarkovCholeskyAnalytic(ADVI):
         base = dist.sample((num_samples, )).to(self.device)         # (num_samples, batch_size, T, D)
         sample = (cholesky(sigma[:, -1]) @ base[:, :, -1].unsqueeze(-1)).squeeze(-1) # (num_samples, batch_size, D)
         sample_list = [sample]                      # (T, )
-        marginal_sample_list = [sample]
         for t in range(self.T - 2, -1, -1):
             tmp = torch.linalg.solve(sigma[:, t+1], sigma_pair[:, t], left=False) # sigma_pair[t] @ torch.linalg.inv(sigma[t+1])
             sample = (tmp @ sample.unsqueeze(-1)).squeeze(-1) + \
                 (cholesky(sigma[:, t] - tmp @ sigma_pair[:, t].mT) @ base[:, :, t].unsqueeze(-1)).squeeze(-1)
 
-            marginal_sample = (cholesky(sigma[:, t]) @ base[:, :, t].unsqueeze(-1)).squeeze(-1)
-
             sample_list.append(sample)
-            marginal_sample_list.append(marginal_sample)
+
 
         # Set means
         unconstrained_samples = torch.stack(sample_list[::-1], dim=-2) + mu # (num_samples, batch_size, T, D)
-        unconstrained_marginal_samples = torch.stack(marginal_sample_list[::-1], dim=-2) + mu # (num_samples, batch_size, T, D)
+        unconstrained_marginal_samples = (cholesky(sigma) @ base.unsqueeze(-1)).squeeze(-1) + mu # (num_samples, batch_size, T, D)
         #print(unconstrained_samples[:, 22, [145, 146, 147]])
 
         # Constrain samples and compute log_abs_det_jacobian
@@ -357,7 +349,8 @@ class GaussMarkovCholeskyAnalytic(ADVI):
         #return (info, chol_diag, chol_off)
 
 def train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
-                   seed=0, print_every=10, nat_grad=False, num_samples_prior=500, debug_mode=False, init_file=None): 
+                   seed=0, print_every=10, nat_grad=False, num_samples_prior=500, 
+                   debug_mode=False, max_grad_norm=None, init_file=None): 
     T, state_dim, obs_dim, dt = model.N, model.state_dim, model.obs_dim, model.dt
     torch.manual_seed(seed)
     print('seed', seed)
@@ -385,7 +378,7 @@ def train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
     loss, loss_hist, q_x_init = \
         infer(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx,
               nat_grad=nat_grad, seed=None, train_mode=False, num_samples_prior=num_samples_prior,
-              print_every=print_every, debug_mode=debug_mode, skip_encode=skip_encode)
+              print_every=print_every, debug_mode=debug_mode, skip_encode=skip_encode, max_grad_norm=max_grad_norm)
     if loss is not None:
         print('Inference successful - final loss:', loss.item())
     else:

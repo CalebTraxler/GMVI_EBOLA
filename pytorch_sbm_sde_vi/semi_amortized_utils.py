@@ -156,6 +156,9 @@ def get_prior_features(model, theta, num_samples):
     state_dim, T = model.state_dim, model.N
     theta_tmp = (theta * torch.ones((num_samples, 1, 1), device=device)).reshape((-1, param_dim)) # (num_samples * batch_size, param_dim)
     x = model.sample(num_samples * batch_size, theta_tmp)[0].reshape((num_samples, batch_size, T, state_dim)) # (num_samples, batch_size, T, D)
+    if model.weight_obs.ndim > 2: # (B x num_samples, num_obs, 4, 3)
+        model.weight_obs = model.weight_obs.reshape((num_samples, batch_size) + model.weight_obs.shape[-3:]).mean(0)
+
     loc_prior = torch.mean(x, 0)                             # (batch_size, T, D)    
     batched_cov = torch.vmap(torch.cov)                      # (batch_size * T, D, num_samples) -> (batch_size * T, D, D)
     x_tmp = torch.cat((x[..., :-1, :], x[..., 1:, :]), dim=-1) # (num_samples, batch_size, T-1, 2D)
@@ -174,7 +177,7 @@ def get_obs_features(y, theta, model):
     else:
         sigma_obs = model.get_obs_sd(theta).reshape((-1, 1, 1)) * y  # (batch_size, num_obs, obs_dim)
     assert sigma_obs.shape == (batch_size, num_obs, obs_dim)
-    return (y, sigma_obs) # (y, sigma_y)
+    return (y, sigma_obs, model.weight_obs) # (y, sigma_y)
 
 # Get neural network encoder input: prior features, obs features
 def get_encoder_input(model, theta, y, num_samples=500):

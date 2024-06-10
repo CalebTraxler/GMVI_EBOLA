@@ -140,14 +140,13 @@ class SCON(Model):
 
         # Observation params
         num_obs = len(self.times[::self.obs_every]) #T//obs_every + 1
-        if self.obs_CO2:
-            C0 = torch.eye(self.state_dim, device=self.device).unsqueeze(0) * torch.ones((num_obs, 1, 1), device=self.device) # (N, 3, 3)
-            C1 = torch.stack([(1 - theta['a_SD']) * k_S[::self.obs_every],
-                              (1 - theta['a_DS']) * k_D[::self.obs_every],
-                              (1 - theta['a_M']) * k_M[::self.obs_every]]).unsqueeze(0).permute((2, 0, 1)) # (N, 1, 3) 
-            self.weight_obs = torch.cat((C0, C1), dim=1) # (num_obs, 4, 3)
-        else:
-            self.weight_obs = torch.eye(self.state_dim, device=self.device) # (3, 3)
+        if self.obs_CO2: # u b c d -> c d u b
+
+            C0 = torch.eye(self.state_dim, device=self.device).unsqueeze(0) * torch.ones((batch_size, num_obs, 1, 1), device=self.device) # (N, 3, 3)
+            C1 = torch.stack([(1 - theta['a_SD']) * k_S[...,::self.obs_every],
+                              (1 - theta['a_DS']) * k_D[...,::self.obs_every],
+                              (1 - theta['a_M']) * k_M[...,::self.obs_every]], axis=-1).unsqueeze(-2) # (B, N, 1, 3) 
+            self.weight_obs = torch.cat((C0, C1), dim=-2) # (B, num_obs, 4, 3)
 
         return weight_alpha, bias_alpha, weight_beta, bias_beta
 
