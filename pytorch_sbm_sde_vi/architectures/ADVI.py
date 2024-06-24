@@ -13,9 +13,7 @@ from semi_amortized_utils import *
 class ADVI(nn.Module):
     def __init__(self, transform=None): # , transform1=None, min_eps=None, max_eps=None
         super().__init__()
-        self.transform = transform #IdentityTransform()
-        #self.transform1 = transform1
-        #self.min_eps, self.max_eps = min_eps, max_eps
+        self.transform = transform
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.to(self.device)
     

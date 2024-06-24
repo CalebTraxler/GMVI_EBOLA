@@ -179,7 +179,15 @@ class GaussMarkovCholeskyAnalytic(ADVI):
             big_M = big_F_list[t] - torch.matmul(tmp_left, lambda_off[:, t])
             tmp_right = (little_m - little_f_list[t+1] + eta[:, t+1]).unsqueeze(-1)
             little_m = little_f_list[t] - torch.matmul(tmp_left, tmp_right).squeeze(-1)
-            sigma = torch.linalg.inv(big_M)
+            try:
+                sigma = torch.linalg.inv(big_M)
+            except:
+                eigvals = torch.linalg.eigh(big_M)[0]
+                print(eigvals.shape)
+                inds = torch.where(eigvals.min(-1)[0] <= 0)[0]
+                print('expectations: Sigma not PD, problem sequences:', inds, torch.allclose(sigma, sigma.mT))
+                print(eigvals.min(-1)[0])
+                raise ValueError
             sigma = (sigma + sigma.mT) / 2.0
             mu = torch.matmul(sigma, little_m.unsqueeze(-1)).squeeze(-1)
             sigma_pair = torch.matmul(-sigma, tmp_left) # upper off diagonal covariance submatrix
@@ -200,11 +208,16 @@ class GaussMarkovCholeskyAnalytic(ADVI):
         # Check constraints
         if not torch.all(torch.isfinite(mu)):
             print('expectations: Mu not finite: ', mu[~torch.isfinite(mu)])
+            raise ValueError
         if not torch.all(torch.isfinite(sigma_pair)):
             print('expectations: Sigma off diagonal not finite: ', sigma_pair[~torch.isfinite(sigma_pair)])
+            raise ValueError
         if not torch.all(constraints.positive_definite.check(sigma)):
             eigvals = torch.linalg.eigh(sigma)[0]
-            print('expectations: Sigma not PD, eigvals <= 0:', eigvals[eigvals <= 0], torch.allclose(sigma, sigma.mT))
+            inds = torch.where(eigvals.min(-1)[0].min(-1)[0] <= 0)[0]
+            print('expectations: Sigma not PD, problem sequences:', inds, torch.allclose(sigma, sigma.mT))
+            print(eigvals.min(-1)[0].min(-1)[0])
+            raise ValueError
 
         # Straight-through trick to compute natural gradients
         e_x.retain_grad()
@@ -224,40 +237,33 @@ class GaussMarkovCholeskyAnalytic(ADVI):
         sigma = e_x_sq - torch.matmul(mu.unsqueeze(-1), mu.unsqueeze(-2)) # (batch_size, T, D, D)
         sigma_pair = e_x_pair - torch.matmul(mu[:, :-1].unsqueeze(-1), mu[:, 1:].unsqueeze(-2)) # (batch_size, T-1, D, D)
         batch_size = mu.shape[0]
-        #print(mu[0].mean(0).detach())
-        #print(sigma[0].mean(0).detach())
-        #print(sigma_pair[0].mean(0).detach())
 
-        #e_x_sq1 = sigma1 + torch.matmul(mu1.unsqueeze(-1), mu1.unsqueeze(-2)) # mu @ mu.T
-        #e_x_sq2 = sigma + torch.matmul(mu1.unsqueeze(-1), mu1.unsqueeze(-2))
-        #print(torch.allclose(e_x_sq1, e_x_sq2), torch.allclose(sigma1, sigma))
-        #e_x_pair = (sigma_pair + torch.matmul(mu[:, :-1].unsqueeze(-1), mu[:, 1:].unsqueeze(-2))).mT * 2 # mu[:-1] @ mu[1:].T        
-        
-        try:
-            assert torch.allclose(mu, mu1, atol=1e-4)
-            assert torch.allclose(sigma, sigma1, atol=1e-4)
-            assert torch.allclose(sigma_pair, sigma_pair1, atol=1e-4)
-        except:
-            print('Mean params unpacked in rsample != mean params in expectation')
-            if not torch.allclose(mu, mu1, atol=1e-4):
-                mask = ~torch.isclose(mu, mu1)
-                print('mu', mu[mask], mu1[mask])
-            if not torch.allclose(sigma, sigma1, atol=1e-4):
-                mask = ~torch.isclose(sigma, sigma1)
-                print('sigma', sigma[mask], sigma1[mask])
-                print('Is original cov matrix symmetric?', torch.allclose(sigma1, sigma1.mT))
-            if not torch.allclose(sigma_pair, sigma_pair1, atol=1e-4):
-                mask = ~torch.isclose(sigma_pair, sigma_pair1)
-                print('sigma pair', sigma_pair[mask], sigma_pair1[mask])
-            return None, mean_params
+        test1 = torch.isclose(sigma, sigma1, atol=1e-4)
+        test2 = torch.isclose(sigma_pair, sigma_pair1, atol=1e-4)
+        if not test1.all():
+            print('Mean params unpacked in rsample != mean params in expectation. Usually due to diverging mu')
+            mask = ~test1.all(-1).all(-1).all(-1)
+            err = (sigma - sigma1).abs().max(-1)[0].max(-1)[0].max(-1)[0]
+            print('sigma', torch.where(mask)[0], err)
+            print('Is original cov matrix symmetric?', torch.allclose(sigma1, sigma1.mT))
+        if not test2.all():
+            print('Mean params unpacked in rsample != mean params in expectation. Usually due to diverging mu')
+            mask = ~test2.all(-1).all(-1).all(-1)
+            err = (sigma_pair - sigma_pair1).abs().max(-1)[0].max(-1)[0].max(-1)[0]
+            print('sigma pair', torch.where(mask)[0], err)
+        if (not test1.all()) or (not test2.all()):
+            raise ValueError
 
         if not torch.all(torch.isfinite(mu)):
             print('rsample mu not finite: ', mu[~torch.isfinite(mu)])
+            raise ValueError
         if not torch.all(torch.isfinite(sigma_pair)):
             print('rsample sigma off diagonal not finite: ', sigma_pair[~torch.isfinite(sigma_pair)])
+            raise ValueError
         if not torch.all(constraints.positive_definite.check(sigma)):
             eigvals = torch.linalg.eigh(sigma)[0]
             print('rsample sigma not PD, eigvals <= 0:', eigvals[eigvals <= 0], torch.allclose(sigma, sigma.mT))
+            raise ValueError
 
         dist = self.dist(loc=0.0, scale=torch.ones(batch_size, self.T, self.state_dim, device=self.device)) # _standard_normal
         base = dist.sample((num_samples, )).to(self.device)         # (num_samples, batch_size, T, D)

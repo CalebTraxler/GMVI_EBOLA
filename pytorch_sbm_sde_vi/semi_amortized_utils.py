@@ -238,9 +238,12 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
     batch_size = y.shape[0]
     for jt in range(infer_iters + 1):
         #print(jt)
-        loss, nat_params, mean_params = calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None)
-        if loss is None:
-            return None, (loss_hist, nat_params, mean_params)
+        try:
+            loss, nat_params, mean_params = calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None)
+        except:
+            print("Exiting early on iteration {}".format(jt))
+            return loss, loss_hist, q_x_init
+
         loss_hist.append(loss.item())
 
         if print_every > 0 and jt%print_every == 0 and jt < infer_iters:
