@@ -28,7 +28,7 @@ class ADVI(nn.Module):
         entropy = dist.entropy() # (*param_shape) if mean-field or (*param_shape[:-1]) if full-rank
 
         # Return (samples, log_abs_det_jacobian, entropy) of shape (batch_size, *param_shape), (batch_size, ), scalar
-        return samples, log_abs_det_jacobian.reshape((batch_size, -1)).sum(-1), entropy.sum()
+        return None, None, samples, samples, log_abs_det_jacobian.reshape((batch_size, -1)).sum(-1), entropy.sum()
 
     def transform_log_abs_det_jacobian(self, x, min_val=None, max_val=None):
         if self.transform is not None:

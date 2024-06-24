@@ -340,14 +340,6 @@ def calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None, min_x=None, m
     # Sample x ~ q(x)
     nat_params, mean_params, x_marginal, x, log_abs_det_jac_x, entropy_x = q_x(num_samples, min_x, max_x)
 
-    eta, lambda_diag, lambda_off = nat_params
-    mu, sigma, sigma_pair = mean_params
-    #print(eta[0].mean(0), lambda_diag[0].mean(0), lambda_off[0].mean(0))
-    #print(mu[0].mean(0), sigma[0].mean(0), sigma_pair[0].mean(0))
-    #print(entropy_x[0], log_abs_det_jac_x.mean(0)[0])
-    #print(x.shape) # torch.Size([50, 100, 101, 3]) > 50, 20, 101, 3
-    #print(theta.mean(0))
-    #print(mu.mean((0, 1)), sigma.mean((0, 1, 2)), sigma_pair.mean((0, 1, 2)))
     if x is None:
         return None, nat_params, mean_params
     if min_x is not None:
@@ -356,7 +348,6 @@ def calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None, min_x=None, m
     assert log_abs_det_jac_x.shape == (num_samples, batch_size) and entropy_x.shape == (batch_size, )
     
     # Compute conditional log p(x|theta)
-    #print(theta.shape)
     log_p_x = model.sde_log_prob(x, theta) #, weight_alpha, bias_alpha
     assert log_p_x.shape == (num_samples, batch_size)
     
@@ -368,7 +359,7 @@ def calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None, min_x=None, m
     loss = - log_p_x.mean() - log_p_y.mean() - log_abs_det_jac_x.mean() - entropy_x.mean()
     #print(log_p_x.mean(), log_p_y.mean(), log_abs_det_jac_x.mean(), entropy_x.mean())
 
-    return loss, nat_params, mean_params #, weight_alpha, bias_alpha
+    return loss, nat_params, mean_params
 
 def straight_through(f, x, *args, **kwargs):
     #print('straight_through', f)
