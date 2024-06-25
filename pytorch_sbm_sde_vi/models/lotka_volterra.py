@@ -39,8 +39,14 @@ class LotkaVolterra(Model):
         # theta.shape == (batch_size, num_params) or (num_params, )
         #print(y.mean(-1))
 
+        theta_obs = self.get_obs_sd(theta).reshape(-1, 1, 1) # (batch_size, 1, 1)
+
         # Obtain loc parameter
-        if y_idx.ndim > 1:
+        if y_idx.dtype is torch.bool:
+            theta_obs = (theta_obs * torch.ones_like(y))[y_idx]
+            loc = x[:,y_idx]
+            y = y[y_idx]
+        elif y_idx.ndim > 1:
             batch_size, num_obs = y_idx.shape
             batch_idx = torch.arange(batch_size, dtype=torch.int, device=self.device).unsqueeze(-1) * torch.ones(num_obs, dtype=torch.int, device=self.device)
             loc = x[..., batch_idx, y_idx, :]
@@ -48,11 +54,14 @@ class LotkaVolterra(Model):
             loc = x[..., y_idx, :]
         
         # Obtain scale parameter
-        theta_obs = self.get_obs_sd(theta).reshape(-1, 1, 1) # (batch_size, 1, 1) or (1, 1)
         obs_scale = theta_obs if self.fix_obs_scale else loc * theta_obs
         
         p_y_base = D.normal.Normal(loc=loc, scale=obs_scale)
         p_y = D.transformed_distribution.TransformedDistribution(p_y_base, self.transform)
-        log_p_y_t = p_y.log_prob(y).sum((-1))
+        log_p_y_t = p_y.log_prob(y).sum(-1)
 
+        if y_idx.dtype is torch.bool:
+            out = torch.zeros_like(x[...,0])
+            out[:,y_idx] = log_p_y_t
+            return out.sum(-1)
         return log_p_y_t.sum(-1) #, log_p_y_t

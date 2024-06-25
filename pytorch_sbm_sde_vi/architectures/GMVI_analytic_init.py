@@ -43,8 +43,14 @@ class GaussMarkovCholeskyAnalytic(GaussMarkovNatParam):
         # Lambda = Cholesky_inv(diag_x, off_x) + Cholesky_inv(diag_y)
         lambda_diag_post = lambda_diag_prior * torch.ones((batch_size, 1, 1, 1), device=self.device) # (batch_size, T, D, D)
         lambda_off_post = lambda_off_prior * torch.ones((batch_size, 1, 1, 1), device=self.device)   # (batch_size, T - 1, D, D)
-        row_idx = torch.arange(batch_size, dtype=torch.int, device=self.device).unsqueeze(-1) * torch.ones(num_obs, dtype=torch.int, device=self.device) # (batch_size, num_obs)
-        lambda_diag_post[row_idx, obs_idx] += lambda_diag_obs
+        if obs_idx.dtype is torch.bool:
+            mask = obs_idx.unsqueeze(-1).unsqueeze(-1)
+            lambda_diag_obs = torch.where(mask, lambda_diag_obs, torch.zeros_like(lambda_diag_obs))
+            lambda_diag_post = lambda_diag_post + lambda_diag_obs
+            row_idx = None
+        else:
+            row_idx = torch.arange(batch_size, dtype=torch.int, device=self.device).unsqueeze(-1) * torch.ones(num_obs, dtype=torch.int, device=self.device) # (batch_size, num_obs)
+            lambda_diag_post[row_idx, obs_idx] += lambda_diag_obs
         assert torch.all(constraints.positive_definite.check(lambda_diag_post))
 
         return lambda_diag_post, lambda_off_post, (lambda_diag_prior, lambda_off_prior, lambda_diag_obs_base, row_idx)
@@ -56,14 +62,19 @@ class GaussMarkovCholeskyAnalytic(GaussMarkovNatParam):
         
         # Prior contribution: Lambda_x mu_x
         batched_block_trid_matmul = torch.vmap(block_trid_matmul)
-        eta_prior = batched_block_trid_matmul(lambda_diag_prior, lambda_off_prior, loc_prior) # (T, D)
+        eta_prior = batched_block_trid_matmul(lambda_diag_prior, lambda_off_prior, loc_prior) # (batch_size, T, D)
         
         # Obs contribution: C^T Lambda_y y
         eta_obs = (weight_obs.swapaxes(-1,-2) @ lambda_diag_obs @ y.unsqueeze(-1)).squeeze(-1) # (batch_size, num_obs, state_dim)
         
         # eta = Lambda_x mu_x + Lambda_y mu_y
-        eta_post = eta_prior * torch.ones((batch_size, 1, 1), device=self.device) # (batch_size, T, D)
-        eta_post[row_idx, obs_idx] += eta_obs # (batch_size, num_obs, state_dim)
+        if row_idx is None:
+            mask = obs_idx.unsqueeze(-1)
+            eta_obs = torch.where(mask, eta_obs, torch.zeros_like(eta_obs))
+            eta_post = eta_prior + eta_obs
+        else:
+            eta_post = eta_prior
+            eta_post[row_idx, obs_idx] += eta_obs # (batch_size, num_obs, state_dim)
 
         return eta_post
 
@@ -90,9 +101,9 @@ class GaussMarkovCholeskyAnalytic(GaussMarkovNatParam):
 
     def step(self, lr, g):
         info_grad, chol_diag_grad, chol_off_grad = g
-        self.info = (self.info - lr * info_grad).detach()
-        self.chol_diag = (self.chol_diag - lr * chol_diag_grad).detach()
-        self.chol_off = (self.chol_off - lr * chol_off_grad).detach()
+        self.info = (self.info - lr * info_grad).detach().requires_grad_()
+        self.chol_diag = (self.chol_diag - lr * chol_diag_grad).detach().requires_grad_()
+        self.chol_off = (self.chol_off - lr * chol_off_grad).detach().requires_grad_()
 
 def train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
                    seed=0, print_every=10, nat_grad=False, num_samples_prior=500, 

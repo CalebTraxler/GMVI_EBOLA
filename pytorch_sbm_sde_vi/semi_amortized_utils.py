@@ -240,7 +240,7 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
         #print(jt)
         try:
             loss, nat_params, mean_params = calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None)
-        except:
+        except ValueError:
             print("Exiting early on iteration {}".format(jt))
             return loss, loss_hist, q_x_init
 
