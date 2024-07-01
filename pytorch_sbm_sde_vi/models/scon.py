@@ -165,7 +165,7 @@ class SCON(Model):
         return straight_through(torch.clamp, beta, min=1e-6, max=None)
 
     def get_obs_sd(self, theta):
-        return torch.tensor(self.obs_error_scale)
+        return torch.tensor(self.obs_error_scale).to(self.device)
 
     def sample(self, num_samples, theta=None, obs=False):
         # Sample theta
