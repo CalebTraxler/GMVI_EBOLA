@@ -67,8 +67,8 @@ def block_trid_inv(sigma_diag, sigma_off, symmetric=True):
     #print(P_c_inv)
         
     # Add to lambda_diag and lambda_off
-    lambda_diag = torch.zeros((B, T, state_dim, state_dim))
-    lambda_off = torch.zeros((B, T-1, state_dim, state_dim))
+    lambda_diag = torch.zeros((B, T, state_dim, state_dim)).to(sigma_diag.device)
+    lambda_off = torch.zeros((B, T-1, state_dim, state_dim)).to(sigma_diag.device)
     for t in range(T - 1):
         #print(t)
         lambda_diag[:, t] += P_c_inv[:, t, :state_dim, :state_dim]   # top left

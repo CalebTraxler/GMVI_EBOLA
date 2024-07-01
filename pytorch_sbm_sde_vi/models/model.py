@@ -15,12 +15,11 @@ class Model(nn.Module):
         self.p_x0 = p_x0
         self.p_theta = p_theta
         self.fix_obs_scale = fix_obs_scale
-        self.weight_obs = torch.eye(self.state_dim)
-        #self.init_mean = None
-        #self.init_stddev = None
 
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.to(self.device)
+
+        self.weight_obs = torch.eye(self.state_dim).to(self.device)
 
     # Should load_data and load_theta be one function?
     def load_data(self, files): # self, obs_file, x0_file, init_file, theta_file
