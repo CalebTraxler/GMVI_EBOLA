@@ -127,7 +127,7 @@ class Model(nn.Module):
         #return mean_init, var_init # / 10.0 (T, state_dim)
 
     def sample(self, num_samples, theta, p_x0=None,
-               obs_rate=None, obs_times=None, obs_idx=None, fix_obs_scale=None):
+               obs_rate=None, obs_times=None, obs_idx=None, fix_obs_scale=None, reject_fn=None):
         if p_x0 is None:
             assert self.p_x0 is not None
         else:
@@ -160,12 +160,53 @@ class Model(nn.Module):
 
         # Generate observations
         if obs_rate is not None:
-            # Generate observation times ~ Poisson
-            dist = D.poisson.Poisson(torch.tensor(obs_rate))
-            tmp = dist.sample((num_samples, self.T)).cumsum(dim=-1).to(self.device)
-            obs_times = [row[row < self.T].unique() for row in tmp]
-            obs_idx = [(row / self.dt).long() for row in obs_times]
-            #print(samples, tmp, self.obs_times, self.obs_idx)
+
+            # initialize rejection sampling
+            rejected = torch.ones(num_samples).to(x.device).bool()
+            num_samples = rejected.sum()
+            all_y_idx = torch.zeros_like(x[...,0]).bool()
+            all_y = torch.zeros_like(x)
+            if reject_fn is None:
+                reject_fn = lambda x: False
+
+            # while there's still rejected samples
+            while num_samples > 0:
+
+                # Generate observation times ~ Poisson
+                dist = D.poisson.Poisson(torch.tensor(obs_rate))
+                tmp = (dist.sample((num_samples, self.N)) + 1).cumsum(dim=-1).int()
+
+                # initialize masked obsevation tensors
+                y_idx = torch.zeros_like(all_y_idx[rejected]).bool()
+                y = torch.zeros_like(all_y[rejected])
+                tmp_rejected = torch.zeros_like(rejected[rejected]).bool()
+                theta_obs = self.get_obs_sd(theta)
+
+                # Construct observation mask and compute observations for each sequence
+                for i in range(num_samples):
+                    tmp[i][tmp[i] >= self.N] = tmp[i,0] # exclude observations past time horizon
+                    y_idx[i][tmp[i]] = True # update observation times
+
+                    # Generate y
+                    loc = x[rejected][i][y_idx[i]]
+                    sigma_y = theta_obs[rejected][i] if theta_obs.ndim > 0 else theta_obs
+                    scale = sigma_y if self.fix_obs_scale else loc * sigma_y
+                    p_y_base = D.normal.Normal(loc=loc, scale=scale)
+                    p_y = D.transformed_distribution.TransformedDistribution(p_y_base, self.transform)
+                    y_sample = p_y.sample().to(self.device) + 1e-6
+                    y[i][y_idx[i]] = y_sample
+
+                    # reject if first observation is past time horizon, or if reject_fn is triggererd
+                    tmp_rejected[i] = (tmp[i,0] >= self.N) or reject_fn(y[i][y_idx[i]])
+
+                all_y_idx[rejected] = y_idx
+                all_y[rejected] = y
+                rejected[rejected.clone()] = tmp_rejected
+                num_samples = rejected.sum()
+
+            out.extend([all_y, all_y_idx])
+            return out
+
         elif obs_times is not None:
             obs_idx = [(row / self.dt).long() for row in obs_times]
         elif obs_idx is not None:
@@ -187,5 +228,5 @@ class Model(nn.Module):
                 y_sample = p_y.sample().to(self.device) + 1e-6
                 y.append(y_sample) # (num_obs, obs_dim)
             out.extend([torch.stack(y), torch.stack(obs_idx)])
-        
+
         return out  # (num_samples, T, state_dim)
