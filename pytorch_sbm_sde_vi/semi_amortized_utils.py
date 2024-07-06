@@ -5,6 +5,10 @@ from torch._C import _LinAlgError
 from torch import optim, nn
 from transform import *
 
+from matplotlib import cm
+import matplotlib.pyplot as plt
+import numpy as np
+
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 torch.set_default_dtype(torch.float64)
 
@@ -228,6 +232,7 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
     q_x_init = copy.deepcopy(q_x)
 
     loss_hist = []
+    seq_losses = []
 
     # If eval_mode is on, don't create/retain grad graph at the end of each iteration
     # Otherwise, will cause a memory leak
@@ -239,12 +244,13 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
     for jt in range(infer_iters + 1):
         #print(jt)
         try:
-            loss, nat_params, mean_params = calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None)
+            loss, nat_params, mean_params, seq_loss = calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None)
         except ValueError:
             print("Exiting early on iteration {}".format(jt))
             return loss, loss_hist, q_x_init
 
         loss_hist.append(loss.item())
+        seq_losses.append(seq_loss)
 
         if print_every > 0 and jt%print_every == 0 and jt < infer_iters:
             print('Iterative refinement {} loss: {}'.format(jt, loss))
@@ -260,7 +266,7 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
             #print('chol_off_grad', g[2].mean((0, 1)))
             q_x.step(infer_lr, g)
             
-    return loss, loss_hist, q_x_init
+    return loss, loss_hist, seq_losses, q_x_init
 
 # Full optimization using Torch optimizer (potentially doesn't work for semi-amortized unrolled gradient)
 def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx, max_grad_norm=5.0,
@@ -357,9 +363,10 @@ def calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None, min_x=None, m
 
     # Compute negative ELBO loss
     loss = - log_p_x.mean() - log_p_y.mean() - log_abs_det_jac_x.mean() - entropy_x.mean()
+    seq_loss = - log_p_x.mean(0) - log_p_y.mean(0) - log_abs_det_jac_x.mean(0) - entropy_x
     #print(log_p_x.mean(), log_p_y.mean(), log_abs_det_jac_x.mean(), entropy_x.mean())
 
-    return loss, nat_params, mean_params
+    return loss, nat_params, mean_params, seq_loss
 
 def straight_through(f, x, *args, **kwargs):
     #print('straight_through', f)
@@ -379,3 +386,48 @@ def clip_grad_norm(grads, max_norm, norm_type=2.0):
         g.detach().mul_(clip_coef_clamped)
 
     return grads
+
+def sample_post(q_x, num_samples, batch_size, model):
+    x = q_x(num_samples)[-3]
+    return x.reshape((num_samples, batch_size, model.N, model.state_dim))
+
+def plot_states_post(x_list, T, dt, y, t_y, labels=None, alg_list=None,
+                     title=None, state_dim=1, colors=None, lidx=0, gt=None, ridx=None):
+    # algs: 0 - Old architecture, 1 - ADVI, 2 - Kalman smoother
+    if alg_list is None:
+        alg_list = [1] * len(x_list)
+    if colors is None:
+        colors = [cm.tab10(i+1) for i in range(len(labels))]
+        
+    times = torch.tensor(np.arange(0, T + dt, dt)).to(y.device)
+    fig, axes = plt.subplots(state_dim, figsize=(15, 4*state_dim), sharex=True)
+    axes = np.atleast_1d(axes)
+    if ridx is None: ridx = len(times)
+    
+    #M = int(T / dt) + 1
+    for i, ax in enumerate(axes):        
+        #ax.plot(t_x, x[i, :], label='latent state')
+        for x, alg, label, color in zip(x_list, alg_list, labels, colors):
+            if alg: # x is a set of samples - old architecture or advi
+                left, center, right = torch.quantile(x[:, :, i], torch.tensor([0.025, 0.5, 0.975]).to(y.device), dim=0).detach()
+                #print(left, center, right)
+            else: # kalman smoother
+                center = x.mu_smooth[:, i]
+                sd = x.sigma_smooth[:, i, i].sqrt()
+                left, right = center - 2*sd, center + 2*sd
+            
+            #label_str = 'state {}'.format(label)
+            ax.plot(times[lidx:ridx].cpu(), center[lidx:ridx].cpu(), label = label, color=color)
+            ax.fill_between(times[lidx:ridx].cpu(), left[lidx:ridx].cpu(), right[lidx:ridx].cpu(),
+                            alpha = 0.4, color=color)
+            
+        obs_every = t_y[1] - t_y[0]
+        y_lidx, y_ridx = int(lidx / obs_every), int(ridx / obs_every)
+        ax.plot(t_y.cpu() * dt, y[:, i].cpu(), label='observation', linestyle='', marker='o', color=cm.tab10(0))
+        if x is not None:
+            ax.plot(times.cpu(), gt[:, i].cpu(), linestyle='dashed', label='gt')
+        ax.legend()
+        if i == 0 and title:
+            ax.set_title(title)
+    ax.set_xlabel('hour')
+    plt.tight_layout()

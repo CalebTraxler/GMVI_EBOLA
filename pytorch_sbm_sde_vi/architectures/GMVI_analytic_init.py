@@ -132,7 +132,7 @@ def train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
     y, y_idx = y_dict['y'], y_dict['y_idx']
 
     skip_encode = init_file is not None
-    loss, loss_hist, q_x_init = \
+    loss, loss_hist, seq_losses, q_x_init = \
         infer(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx,
               nat_grad=nat_grad, seed=None, train_mode=False, num_samples_prior=num_samples_prior,
               print_every=print_every, debug_mode=debug_mode, skip_encode=skip_encode, max_grad_norm=max_grad_norm)
@@ -144,7 +144,8 @@ def train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
     
     out = {'q_x': q_x,
            'q_x_init': q_x_init,
-           'losses': loss_hist}
+           'losses': loss_hist,
+           'seq_losses': seq_losses}
 
     if loss is None:
         out['nat_params'] = nat_params
