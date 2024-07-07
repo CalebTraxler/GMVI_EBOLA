@@ -231,6 +231,7 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
     # Save initial state of q(x)
     q_x_init = copy.deepcopy(q_x)
 
+    loss = np.inf
     loss_hist = []
     seq_losses = []
 
@@ -242,12 +243,12 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
     # Fully-optimized inference loop
     batch_size = y.shape[0]
     for jt in range(infer_iters + 1):
-        #print(jt)
+
         try:
             loss, nat_params, mean_params, seq_loss = calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None)
         except ValueError:
             print("Exiting early on iteration {}".format(jt))
-            return loss, loss_hist, q_x_init
+            return loss, loss_hist, seq_losses, q_x_init
 
         loss_hist.append(loss.item())
         seq_losses.append(seq_loss)
@@ -261,35 +262,36 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
                              create_graph=create_graph, retain_graph=retain_graph, scale=1.0 / batch_size)
             if max_grad_norm is not None:
                 g = clip_grad_norm(g, max_grad_norm)
-            #print('info grad', g[0].mean((0, 1)))
-            #print('chol_diag grad', g[1].mean((0, 1)))
-            #print('chol_off_grad', g[2].mean((0, 1)))
+
             q_x.step(infer_lr, g)
             
     return loss, loss_hist, seq_losses, q_x_init
 
 # Full optimization using Torch optimizer (potentially doesn't work for semi-amortized unrolled gradient)
-def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx, max_grad_norm=5.0,
-                      nat_grad=False, seed=None, train_mode=True, batch_size_prior=500, print_every=False,
+def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx, max_grad_norm=None,
+                      nat_grad=False, seed=None, train_mode=True, num_samples_prior=500, print_every=False,
                       debug_mode=False, skip_encode=False):
     if not skip_encode:
-        prior_features, obs_features = get_encoder_input(model, theta, y, num_samples=batch_size_prior)
+        prior_features, obs_features = get_encoder_input(model, theta, y, num_samples=num_samples_prior)
         # prior_features: (mu_x, cov_pair_x)
         # obs_features: (y, sigma_y)
-        q_x.encode(obs_features, y_idx, theta=prior_features, debug_mode=debug_mode)    
+        q_x.encode(obs_features, y_idx, theta=prior_features, debug_mode=debug_mode)
     else:
         print('Skipped encode')
-    q_x.info = nn.Parameter(q_x.info)
-    q_x.chol_diag = nn.Parameter(q_x.chol_diag)
-    q_x.chol_off = nn.Parameter(q_x.chol_off)
-    #print('Param shapes', q_x.info.shape, q_x.chol_diag.shape, q_x.chol_off.shape)
 
     # Save initial state of q(x)
     q_x_init = copy.deepcopy(q_x)
 
+    q_x.info = nn.Parameter(q_x.info)
+    q_x.chol_diag = nn.Parameter(q_x.chol_diag)
+    q_x.chol_off = nn.Parameter(q_x.chol_off)
+#     optimizer = optim.Adagrad(q_x.parameters(), lr=infer_lr, foreach=False)
+    optimizer = optim.Adam(q_x.parameters(), lr=infer_lr)
+#     optimizer = optim.SGD(q_x.parameters(), lr=infer_lr)
+
+    loss = np.inf
     loss_hist = []
-    print(infer_lr)
-    optimizer = optim.Adagrad(q_x.parameters(), lr=infer_lr, foreach=False)
+    seq_losses = []
 
     # If eval_mode is on, don't create/retain grad graph at the end of each iteration
     # Otherwise, will cause a memory leak
@@ -298,20 +300,17 @@ def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, 
     
     # Fully-optimized inference loop
     batch_size = y.shape[0]
-
-    #drift_weights = [] # are these the same for all iters?
-    #drift_biases = []
-
     for jt in range(infer_iters + 1):
-        #print(jt)
         optimizer.zero_grad()
 
-        loss, nat_params, mean_params = calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None)
-        if loss is None:
-            return None, (loss_hist, nat_params, mean_params)
+        try:
+            loss, nat_params, mean_params, seq_loss = calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None)
+        except ValueError:
+            print("Exiting early on iteration {}".format(jt))
+            return loss, loss_hist, seq_losses, q_x_init
+
         loss_hist.append(loss.item())
-        #drift_weights.append(weight_alpha)
-        #drift_biases.append(bias_alpha)
+        seq_losses.append(seq_loss)
 
         if print_every > 0 and jt%print_every == 0 and jt < infer_iters:
             print('Iterative refinement {} loss: {}'.format(jt, loss))
@@ -320,17 +319,15 @@ def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, 
             # Backward and step
             g = q_x.backward(loss, nat_params, mean_params, nat_grad=nat_grad,
                              create_graph=create_graph, retain_graph=retain_graph, scale=1.0 / batch_size)
-            q_x.info.grad, q_x.chol_diag.grad, q_x.chol_off.grad = g
-            #print(q_x.info.grad.shape)
-            #print(q_x.info.grad.mean((0, 1)))
-            #print(q_x.chol_diag.grad.mean((0, 1)))
-            #print(q_x.chol_off.grad.mean((0, 1)))
-            
+
             if max_grad_norm is not None:
-                torch.nn.utils.clip_grad_norm_(q_x.parameters(), max_grad_norm)
+                g = clip_grad_norm(g, max_grad_norm)
+
+            q_x.info.grad, q_x.chol_diag.grad, q_x.chol_off.grad = g
+
             optimizer.step()
             
-    return loss, loss_hist, q_x_init #, drift_weights, drift_biases
+    return loss, loss_hist, seq_losses, q_x_init
 
 def calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None, min_x=None, max_x=None):
     if seed is not None:

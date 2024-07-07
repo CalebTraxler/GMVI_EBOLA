@@ -107,7 +107,7 @@ class GaussMarkovCholeskyAnalytic(GaussMarkovNatParam):
 
 def train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
                    seed=0, print_every=10, nat_grad=False, num_samples_prior=500, 
-                   debug_mode=False, max_grad_norm=None, init_file=None): 
+                   debug_mode=False, max_grad_norm=None, init_file=None, automatic=False): 
     T, state_dim, obs_dim, dt = model.N, model.state_dim, model.obs_dim, model.dt
     torch.manual_seed(seed)
     print('seed', seed)
@@ -132,10 +132,16 @@ def train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
     y, y_idx = y_dict['y'], y_dict['y_idx']
 
     skip_encode = init_file is not None
-    loss, loss_hist, seq_losses, q_x_init = \
-        infer(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx,
-              nat_grad=nat_grad, seed=None, train_mode=False, num_samples_prior=num_samples_prior,
-              print_every=print_every, debug_mode=debug_mode, skip_encode=skip_encode, max_grad_norm=max_grad_norm)
+    if automatic:
+        loss, loss_hist, seq_losses, q_x_init = \
+            infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx,
+                  nat_grad=nat_grad, seed=None, train_mode=False, num_samples_prior=num_samples_prior,
+                  print_every=print_every, debug_mode=debug_mode, skip_encode=skip_encode, max_grad_norm=max_grad_norm)
+    else:
+        loss, loss_hist, seq_losses, q_x_init = \
+            infer(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx,
+                  nat_grad=nat_grad, seed=None, train_mode=False, num_samples_prior=num_samples_prior,
+                  print_every=print_every, debug_mode=debug_mode, skip_encode=skip_encode, max_grad_norm=max_grad_norm)
     if loss is not None:
         print('Inference successful - final loss:', loss.item())
     else:
