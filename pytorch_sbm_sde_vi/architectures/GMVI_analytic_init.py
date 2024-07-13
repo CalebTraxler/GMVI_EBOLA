@@ -11,12 +11,11 @@ from architectures.GMVI_nat import GaussMarkovNatParam
 import sys
 
 class GaussMarkovCholeskyAnalytic(GaussMarkovNatParam):
-    def __init__(self, T, state_dim, init_loc=0, init_chol_diag=1, init_chol_off=1, transform=None): # , transform1=None, min_eps=None, max_eps=None
+    def __init__(self, T, state_dim, init_loc=0, init_chol_diag=1, init_chol_off=1, transform=None):
         # Initialize base dist eps_t
         super().__init__(transform)
         self.dist = D.normal.Normal
         self.T, self.state_dim = T, state_dim
-        self.arg_transforms = {'chol_diag': LowerCholeskyTransform(SoftplusTransform())}
         #print(net_arch, net_init)
 
         # Fully optimized variational parameters

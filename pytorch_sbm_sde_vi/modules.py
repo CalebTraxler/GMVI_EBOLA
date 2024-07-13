@@ -39,25 +39,15 @@ class Dense(nn.Module):
         if batch_norm:
             nn.init.normal_(self.bn.weight)
             nn.init.zeros_(self.bn.bias)
-        #if layer_norm:
-        #    nn.init.normal_(self.ln.weight)
-        #    nn.init.zeros_(self.ln.bias)
-
-        #nn.init.xavier_uniform_(self.linear.weight) # uniform
-        #nn.init.constant_(self.linear.bias, 0.)     # uniform
-        #if batch_norm:
-        #    nn.init.constant_(self.bn.weight, 1.) # eye_
-        #    nn.init.constant_(self.bn.bias, 0.)   # zeros_
 
     def forward(self, x): # x.shape == (*, n_in)
         x = self.linear(x)
+        if self.activation:
+            x = self.activation(x)
         if self.bn:
             x = self.bn(x.permute(0, 2, 1)).permute(0, 2, 1)
         if self.ln:
-            #x = self.ln(x)
-            x = self.ln(x.permute(0, 2, 1)).permute(0, 2, 1)
-        if self.activation:
-            x = self.activation(x)
+            x = self.ln(x)
         if self.dropout:
             x = self.dropout(x)
         return x
@@ -170,15 +160,7 @@ class MultiLayerPerceptron(nn.Module):
             layer = Dense(n_in, n_units, activation=activation, batch_norm=batch_norm, layer_norm=layer_norm, weight_norm=weight_norm, dropout=dropout,
                           weight_init=weight_init, bias_init=bias_init)
             self.layers.append(layer)
-
-            if connection_type == 'sequential':
-                n_in = n_units
-            elif connection_type == 'residual':
-                if i == 0:
-                    self.initial_skip = Dense(n_in, n_units) # batch_norm=batch_norm, layer_norm=layer_norm, weight_norm=weight_norm
-                n_in = n_units
-            else:
-                raise NotImplementedError
+            n_in = n_units
 
     def forward(self, x):
         for i, layer in enumerate(self.layers):
@@ -186,7 +168,7 @@ class MultiLayerPerceptron(nn.Module):
                 x = layer(x)
             elif self.connection_type == 'residual':
                 if i == 0:
-                    x = self.initial_skip(x) + layer(x)
+                    x = layer(x)
                 else:
                     x = x + layer(x)
             else:

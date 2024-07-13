@@ -13,6 +13,7 @@ import sys
 class GaussMarkovNatParam(ADVI):
     
     def __init__(self, transform):
+        self.arg_transforms = {'chol_diag': LowerCholeskyTransform(SoftplusTransform())}
         super().__init__(transform)
 
     # Maps unconstrained Cholesky of Lambda -> Lambda (or -0.5 Lambda, if neg_half is True) 
@@ -51,7 +52,7 @@ class GaussMarkovNatParam(ADVI):
         # lambda_diag.shape == (batch_size, T, D, D)
         chol_diag = [torch.linalg.cholesky(lambda_diag[:, 0])]
         chol_off = []
-        for t in range(1, self.T):
+        for t in range(1, lambda_diag.shape[-3]):
             chol_off_prev = torch.linalg.solve_triangular(chol_diag[t-1].mT, lambda_off[:, t-1], left=False, upper=True) #lambda_off[t-1] @ torch.linalg.inv(chol_diag[-1].T)
             chol_diag_sq = lambda_diag[:, t] - chol_off_prev @ chol_off_prev.mT
             chol_diag_t = torch.linalg.cholesky((chol_diag_sq + chol_diag_sq.mT)/2.0)
