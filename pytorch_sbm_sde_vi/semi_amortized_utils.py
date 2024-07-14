@@ -219,7 +219,7 @@ def infer(*args, **kwargs):
 # Full optimization manual (works for semi-amortized unrolled gradient)
 def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx, max_grad_norm=None,
                     nat_grad=False, seed=None, train_mode=True, num_samples_prior=500, print_every=False,
-                    debug_mode=False, skip_encode=False):
+                    debug_mode=False, skip_encode=False, normalize_grads=False):
     if not skip_encode:
         prior_features, obs_features = get_encoder_input(model, theta, y, num_samples=num_samples_prior)
         # prior_features: (mu_x, cov_pair_x)
@@ -262,6 +262,11 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
                              create_graph=create_graph, retain_graph=retain_graph, scale=1.0 / batch_size)
             if max_grad_norm is not None:
                 g = clip_grad_norm(g, max_grad_norm)
+
+            if normalize_grads:
+                g_norm = (g[0]**2).sum([-2,-1]) + (g[1]**2).sum([-3,-2,-1]) + (g[2]**2).sum([-3,-2,-1])
+                g_norm = (g_norm/g[0][0].numel()/g[1][0].numel()/g[2][0].numel()).sqrt().unsqueeze(-1).unsqueeze(-1)
+                g = g[0]/g_norm, g[1]/g_norm.unsqueeze(-1), g[2]/g_norm.unsqueeze(-1)
 
             q_x.step(infer_lr, g)
             
