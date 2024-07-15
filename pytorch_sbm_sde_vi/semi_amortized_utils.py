@@ -281,8 +281,10 @@ def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, 
 
     # Save initial state of q(x)
     q_x_init = copy.deepcopy(q_x)
-
-    q_x.info = nn.Parameter(q_x.info)
+    if nat_grad:
+        q_x.info = nn.Parameter(q_x.info)
+    else:
+        q_x.mu = nn.Parameter(q_x.mu)
     q_x.chol_diag = nn.Parameter(q_x.chol_diag)
     q_x.chol_off = nn.Parameter(q_x.chol_off)
 #     optimizer = optim.Adagrad(q_x.parameters(), lr=infer_lr, foreach=False)
@@ -323,7 +325,10 @@ def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, 
             if max_grad_norm is not None:
                 g = clip_grad_norm(g, max_grad_norm)
 
-            q_x.info.grad, q_x.chol_diag.grad, q_x.chol_off.grad = g
+            if nat_grad:
+                q_x.info.grad, q_x.chol_diag.grad, q_x.chol_off.grad = g
+            else:
+                q_x.mu.grad, q_x.chol_diag.grad, q_x.chol_off.grad = g
 
             optimizer.step()
             
