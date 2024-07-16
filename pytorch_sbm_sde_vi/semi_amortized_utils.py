@@ -8,6 +8,8 @@ from transform import *
 from matplotlib import cm
 import matplotlib.pyplot as plt
 import numpy as np
+from tqdm import tqdm
+import sys
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 torch.set_default_dtype(torch.float64)
@@ -218,8 +220,8 @@ def infer(*args, **kwargs):
 
 # Full optimization manual (works for semi-amortized unrolled gradient)
 def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx, max_grad_norm=None,
-                    nat_grad=False, seed=None, train_mode=True, num_samples_prior=500, print_every=False,
-                    debug_mode=False, skip_encode=False):
+                    nat_grad=False, optimize_natparams=True, optimize_mu=False, seed=None, train_mode=True, 
+                    num_samples_prior=500, print_every=False, debug_mode=False, skip_encode=False):
     if not skip_encode:
         prior_features, obs_features = get_encoder_input(model, theta, y, num_samples=num_samples_prior)
         # prior_features: (mu_x, cov_pair_x)
@@ -242,6 +244,7 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
     
     # Fully-optimized inference loop
     batch_size = y.shape[0]
+    pbar = tqdm(total=infer_iters + 1, file=sys.stdout)
     for jt in range(infer_iters + 1):
 
         try:
@@ -254,7 +257,7 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
         seq_losses.append(seq_loss)
 
         if print_every > 0 and jt%print_every == 0 and jt < infer_iters:
-            print('Iterative refinement {} loss: {}'.format(jt, loss))
+            pbar.write('Iterative refinement {} loss: {}'.format(jt, loss))
         
         if jt < infer_iters:
             # Take gradient step
@@ -264,12 +267,14 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
                 g = clip_grad_norm(g, max_grad_norm)
 
             q_x.step(infer_lr, g)
+        pbar.update(1)
             
     return loss, loss_hist, seq_losses, q_x_init
 
 # Full optimization using Torch optimizer (potentially doesn't work for semi-amortized unrolled gradient)
 def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx, max_grad_norm=None,
-                      nat_grad=False, seed=None, train_mode=True, num_samples_prior=500, print_every=False,
+                      nat_grad=False, optimize_natparams=True, optimize_mu=False, seed=None, 
+                      train_mode=True, num_samples_prior=500, print_every=False,
                       debug_mode=False, skip_encode=False):
     if not skip_encode:
         prior_features, obs_features = get_encoder_input(model, theta, y, num_samples=num_samples_prior)
@@ -281,7 +286,7 @@ def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, 
 
     # Save initial state of q(x)
     q_x_init = copy.deepcopy(q_x)
-    if nat_grad:
+    if not optimize_mu:
         q_x.info = nn.Parameter(q_x.info)
     else:
         q_x.mu = nn.Parameter(q_x.mu)
@@ -302,6 +307,7 @@ def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, 
     
     # Fully-optimized inference loop
     batch_size = y.shape[0]
+    pbar = tqdm(total=infer_iters + 1, file=sys.stdout)
     for jt in range(infer_iters + 1):
         optimizer.zero_grad()
 
@@ -315,7 +321,7 @@ def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, 
         seq_losses.append(seq_loss)
 
         if print_every > 0 and jt%print_every == 0 and jt < infer_iters:
-            print('Iterative refinement {} loss: {}'.format(jt, loss))
+            pbar.write('Iterative refinement {} loss: {}'.format(jt, loss))
         
         if jt < infer_iters:
             # Backward and step
@@ -325,12 +331,14 @@ def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, 
             if max_grad_norm is not None:
                 g = clip_grad_norm(g, max_grad_norm)
 
-            if nat_grad:
+            if not optimize_mu:
                 q_x.info.grad, q_x.chol_diag.grad, q_x.chol_off.grad = g
             else:
                 q_x.mu.grad, q_x.chol_diag.grad, q_x.chol_off.grad = g
 
             optimizer.step()
+            
+        pbar.update(1)
             
     return loss, loss_hist, seq_losses, q_x_init
 

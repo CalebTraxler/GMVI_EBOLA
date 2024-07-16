@@ -14,13 +14,14 @@ import os
 import dill
 
 
-def create_GaussMarkovCholeskyAnalytic(nat_grad):
+def create_GaussMarkovCholeskyAnalytic(optimize_natparams):
     # Choose the appropriate base class
-    BaseClass = GaussMarkovNatParam if nat_grad else GaussMarkovRegParam
+    BaseClass = GaussMarkovNatParam if optimize_natparams else GaussMarkovRegParam
 
     class GaussMarkovCholeskyAnalytic(BaseClass):
         def __init__(self, T, state_dim, init_loc=0, init_chol_diag=1, 
-                        init_chol_off=1, transform=None, nat_grad=False):
+                        init_chol_off=1, transform=None, 
+                        optimize_natparams=True, optimize_mu=False):
             # Initialize base dist eps_t
             super().__init__(transform)
             self.dist = D.normal.Normal
@@ -31,7 +32,8 @@ def create_GaussMarkovCholeskyAnalytic(nat_grad):
             self.mu = None
             self.chol_diag = None
             self.chol_off = None
-            self.nat_grad = nat_grad
+            self.optimize_natparams = optimize_natparams
+            self.optimize_mu = optimize_mu
 
         def encode_lambda(self, cov_pair_prior, sigma_obs, weight_obs, obs_idx):
             # cov_pair_prior.shape == (batch_size, T - 1, 2D*2D)
@@ -115,7 +117,7 @@ def create_GaussMarkovCholeskyAnalytic(nat_grad):
             info = self.encode_eta(loc_prior, y, obs_idx, weight_obs, *lambda_tmp)
             self.info = info
             
-            if self.nat_grad:
+            if not self.optimize_mu:
                 self.info.requires_grad = True          # (batch_size, T, D)
             else:
                 chol_diag_posdef = self.arg_transforms['chol_diag'](self.chol_diag)
@@ -123,7 +125,7 @@ def create_GaussMarkovCholeskyAnalytic(nat_grad):
                 self.mu.requires_grad = True
 
         def step(self, lr, g):
-            if self.nat_grad:
+            if not self.optimize_mu:
                 info_grad, chol_diag_grad, chol_off_grad = g
                 self.info = (self.info - lr * info_grad).detach().requires_grad_()
             else:
@@ -135,8 +137,9 @@ def create_GaussMarkovCholeskyAnalytic(nat_grad):
     return GaussMarkovCholeskyAnalytic
 
 def train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
-                   seed=0, print_every=10, nat_grad=False, num_samples_prior=500, 
-                   debug_mode=False, max_grad_norm=None, init_file=None, automatic=False): 
+                   seed=0, print_every=10, nat_grad=False, optimize_natparams=True, 
+                   optimize_mu=False, num_samples_prior=500, debug_mode=False, 
+                   max_grad_norm=None, init_file=None, automatic=False): 
     T, state_dim, obs_dim, dt = model.N, model.state_dim, model.obs_dim, model.dt
     torch.manual_seed(seed)
     print('seed', seed)
@@ -144,14 +147,15 @@ def train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
     sys.stdout.flush()
     
     # Initialize posterior q(x)
-    GaussMarkovCholeskyAnalytic = create_GaussMarkovCholeskyAnalytic(nat_grad)
-    q_x = GaussMarkovCholeskyAnalytic(T, state_dim, transform=model.transform, nat_grad=nat_grad)
+    GaussMarkovCholeskyAnalytic = create_GaussMarkovCholeskyAnalytic(optimize_natparams)
+    q_x = GaussMarkovCholeskyAnalytic(T, state_dim, transform=model.transform, 
+                                      optimize_natparams=optimize_natparams, optimize_mu=optimize_mu)
 
     if init_file is not None:
         print('Loading init from', init_file)
         q_x_tmp = torch.load(init_file)['q_x']
         q_x.info = q_x_tmp.info * torch.ones([])
-        if nat_grad:
+        if not optimize_mu:
             q_x.info.grad = torch.zeros_like(q_x.info)
         else:
             q_x.mu = q_x_tmp.mu * torch.ones([])
@@ -168,13 +172,17 @@ def train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
     if automatic:
         loss, loss_hist, seq_losses, q_x_init = \
             infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx,
-                  nat_grad=nat_grad, seed=None, train_mode=False, num_samples_prior=num_samples_prior,
-                  print_every=print_every, debug_mode=debug_mode, skip_encode=skip_encode, max_grad_norm=max_grad_norm)
+                  nat_grad=nat_grad, optimize_mu=optimize_mu,
+                  seed=None, train_mode=False, num_samples_prior=num_samples_prior,
+                  print_every=print_every, debug_mode=debug_mode, 
+                  skip_encode=skip_encode, max_grad_norm=max_grad_norm)
     else:
         loss, loss_hist, seq_losses, q_x_init = \
             infer(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx,
-                  nat_grad=nat_grad, seed=None, train_mode=False, num_samples_prior=num_samples_prior,
-                  print_every=print_every, debug_mode=debug_mode, skip_encode=skip_encode, max_grad_norm=max_grad_norm)
+                  nat_grad=nat_grad, optimize_mu=optimize_mu,
+                  seed=None, train_mode=False, num_samples_prior=num_samples_prior,
+                  print_every=print_every, debug_mode=debug_mode, 
+                  skip_encode=skip_encode, max_grad_norm=max_grad_norm)
     if loss is not None:
         print('Inference successful - final loss:', loss.item())
     else:
@@ -191,10 +199,11 @@ def train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
         out['mean_params'], out['mean_params1'] = mean_params
 
     # Save output
-    grad_type = 'nat' if nat_grad else 'reg'
+    grad_type = 'nat' if optimize_natparams else 'reg'
+    optim_param_name = 'mu' if optimize_mu else 'info'
     save_dir = (f'./results/sim/{model.__class__.__name__}'
                 f'-{model.diffusion_type}/{grad_type}'
-                'grad_analytical_init')
+                f'grad_analytical_init_{optim_param_name}')
     if not os.path.exists(save_dir):
         os.makedirs(save_dir)
     out_file = '{}/out_true_high_SOC_noise.pt'.format(save_dir)

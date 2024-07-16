@@ -11,6 +11,8 @@ class GaussMarkovRegParam(ADVI):
         self.arg_transforms = {
             'chol_diag': LowerCholeskyTransform(SoftplusTransform())}
         super().__init__(transform)
+        self.chol_diag_posdef = None
+        self.bs, self.T, self.D = None, None, None
 
 
     def nat_to_unc(self, lambda_diag, lambda_off, neg_half=False):
@@ -140,12 +142,12 @@ class GaussMarkovRegParam(ADVI):
         dist = self.dist(loc=0.0, scale=torch.ones(
             self.bs, self.T, self.D, device=self.device)) 
         base = dist.sample((num_samples, )).to(self.device) # (num_samples, batch_size, T, D)
-        # make diagonal elements of chol_diag positive to get positive-definite chol_diag 
-        # Also keeps only the lower triangular elements of chol_diag
-        chol_diag_posdef = self.arg_transforms['chol_diag'](self.chol_diag)
         # solve for x in R^T (x - \mu) = \epsilon
-        x_mu = self.backward_solve(chol_diag_posdef.transpose(2,3), self.chol_off.transpose(2,3), base)
-        x = x_mu + self.mu # (num_samples, batch_size, T, D)
+        x_mu = self.backward_solve(self.chol_diag_posdef.transpose(2,3), self.chol_off.transpose(2,3), base)
+        if self.optimize_mu:
+            x = x_mu + self.mu # (num_samples, batch_size, T, D)
+        else:    
+            x = x_mu + self.mu_from_nat(self.chol_diag_posdef, self.chol_off, self.info)
         # Constrain samples and compute log_abs_det_jacobian
         samples, log_abs_det_jacobian = self.transform_log_abs_det_jacobian(x, min_val, max_val)
         return samples, log_abs_det_jacobian.sum((-1, -2))
@@ -162,22 +164,30 @@ class GaussMarkovRegParam(ADVI):
         where L_t is chol_diagonal (of precision) at time t, and is lower triangular.
         ''' 
         return (0.5 * self.D * self.T * (1 + torch.log(2*np.pi*torch.ones([]))) 
-                - torch.log(torch.diagonal(self.chol_diag, dim1=2, dim2=3)).sum((1, 2)))
+                - torch.log(torch.diagonal(self.chol_diag_posdef, dim1=2, dim2=3)).sum((1, 2)))
 
 
     def forward(self, num_samples, min_val=None, max_val=None):
         self.bs, self.T, self.D = self.chol_diag.shape[0:3]  # bs, T, D, D
+        # make diagonal elements of chol_diag positive to get positive-definite chol_diag 
+        # Also keeps only the lower triangular elements of chol_diag
+        self.chol_diag_posdef = self.arg_transforms['chol_diag'](self.chol_diag)
         entropy = self.get_entropy() # bs
         # (num_samples, batch_size, T, D), (num_samples, batch_size)
         samples, log_abs_det_jacobian = self.rsample(
             num_samples=num_samples, min_val=min_val, max_val=max_val)
-        return ((self.mu, self.chol_diag, self.chol_off), 
+        out = self.info if not self.optimize_mu else self.mu
+        return ((out, self.chol_diag, self.chol_off), 
                 None, samples, samples, log_abs_det_jacobian, entropy)
     
     
-    def backward(self, loss, nat_params, mean_params, nat_grad=False, 
+    def backward(self, loss, nat_params, mean_params, nat_grad=False,
                  create_graph=False, retain_graph=False, scale=1.0):
-        mu_grad, chol_diag_grad, chol_off_grad  = (
-            torch.autograd.grad(loss, (self.mu, self.chol_diag, self.chol_off), 
-                                create_graph=create_graph, retain_graph=retain_graph))
-        return mu_grad, chol_diag_grad, chol_off_grad
+        if self.optimize_mu:
+            return(
+                torch.autograd.grad(loss, (self.mu, self.chol_diag, self.chol_off), 
+                                    create_graph=create_graph, retain_graph=retain_graph))
+        else:
+            return(
+                torch.autograd.grad(loss, (self.info, self.chol_diag, self.chol_off), 
+                                    create_graph=create_graph, retain_graph=retain_graph))
