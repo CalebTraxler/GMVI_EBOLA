@@ -181,7 +181,7 @@ def get_cov_clusters(model, theta, num_samples, K):
 
 def initialize_network(model, theta, num_samples, K):
     centroids, off = get_cov_clusters(model, theta, num_samples, K) # 1000, 16
-    centroids = LowerCholeskyTransform(SoftplusTransform()).inv(centroids)
+    centroids = LowerCholeskyTransform(SoftplusTransform()).inv(centroids/10)
 
     net_prior_arch = {'n_layers': 3,
                       'n_in': model.state_dim + model.state_dim**2, #(y_t, )
@@ -207,8 +207,55 @@ def initialize_network(model, theta, num_samples, K):
                 'net_obs': net_obs_arch}
 
     net_init = {'chol_diag_prior_vals': centroids,
-                'chol_off_prior_vals': off/2} # arbitrarily reduce the amount of correlation to prevent "not PSD"
+                'chol_off_prior_vals': off/20} # arbitrarily reduce the amount of correlation to prevent "not PSD"
     
     return GaussMarkovCholeskyLC(model.N, model.state_dim, 
                                  K=K, transform=model.transform, 
                                  net_arch=net_arch, net_init=net_init)
+
+def train_amortized(model, theta, y, y_idx, K, 
+                    num_samples_prior, num_samples,
+                    infer_iters, infer_lr, print_every):
+
+    prior_features, obs_features = get_encoder_input(model, theta, y,
+                                                     num_samples=num_samples_prior)
+    q_x = initialize_network(model, theta, num_samples_prior, K)
+    q_x_init = copy.deepcopy(q_x)
+    q_x_init.encode(obs_features, y_idx, theta=prior_features)
+
+    optimizer = optim.Adam(q_x.parameters(), lr=infer_lr)
+    loss = np.inf
+    loss_hist = []
+    seq_losses = []
+    
+    # Fully-optimized inference loop
+    batch_size = y.shape[0]
+    for jt in range(infer_iters + 1):
+        optimizer.zero_grad()
+
+        try:
+            q_x.encode(obs_features, y_idx, theta=prior_features)
+            loss, nat_params, mean_params, seq_loss = calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None)
+        except ValueError:
+            print("Exiting early on iteration {}".format(jt))
+            break
+
+        loss_hist.append(loss.item())
+        seq_losses.append(seq_loss)
+
+        if print_every > 0 and jt%print_every == 0 and jt < infer_iters:
+            print('Iterative refinement {} loss: {}'.format(jt, loss))
+        
+        if jt < infer_iters:
+            # Backward and step
+            loss.backward()
+            optimizer.step()
+
+    print('Inference successful - final loss:', loss.item())
+
+    out = {'q_x': q_x,
+           'q_x_init': q_x_init,
+           'losses': loss_hist,
+           'seq_losses': seq_losses}
+
+    return out

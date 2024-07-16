@@ -131,15 +131,19 @@ def create_GaussMarkovCholeskyAnalytic(optimize_natparams):
             else:
                 mu_grad, chol_diag_grad, chol_off_grad = g
                 self.mu = (self.mu - lr * mu_grad).detach().requires_grad_()
-            self.chol_diag = (self.chol_diag - lr * chol_diag_grad).detach().requires_grad_()
-            self.chol_off = (self.chol_off - lr * chol_off_grad).detach().requires_grad_()
+            if type(lr) is float:
+                lr_mat = lr
+            else:
+                lr_mat = lr.unsqueeze(-1)
+            self.chol_diag = (self.chol_diag - lr_mat * chol_diag_grad).detach().requires_grad_()
+            self.chol_off = (self.chol_off - lr_mat * chol_off_grad).detach().requires_grad_()
             
     return GaussMarkovCholeskyAnalytic
 
 def train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
                    seed=0, print_every=10, nat_grad=False, optimize_natparams=True, 
                    optimize_mu=False, num_samples_prior=500, debug_mode=False, 
-                   max_grad_norm=None, init_file=None, automatic=False): 
+                   max_grad_norm=None, init_file=None, automatic=False, normalize_grads=True): 
     T, state_dim, obs_dim, dt = model.N, model.state_dim, model.obs_dim, model.dt
     torch.manual_seed(seed)
     print('seed', seed)
@@ -182,7 +186,7 @@ def train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
                   nat_grad=nat_grad, optimize_mu=optimize_mu,
                   seed=None, train_mode=False, num_samples_prior=num_samples_prior,
                   print_every=print_every, debug_mode=debug_mode, 
-                  skip_encode=skip_encode, max_grad_norm=max_grad_norm)
+                  skip_encode=skip_encode, max_grad_norm=max_grad_norm, normalize_grads=normalize_grads)
     if loss is not None:
         print('Inference successful - final loss:', loss.item())
     else:
