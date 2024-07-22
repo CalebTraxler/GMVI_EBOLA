@@ -143,7 +143,8 @@ def create_GaussMarkovCholeskyAnalytic(optimize_natparams):
 def train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
                    seed=0, print_every=10, nat_grad=False, optimize_natparams=True, 
                    optimize_mu=False, num_samples_prior=500, debug_mode=False, 
-                   max_grad_norm=None, init_file=None, automatic=False, normalize_grads=True): 
+                   max_grad_norm=None, init_file=None, automatic=False, normalize_grads=False,
+                   test_name=None, run_name=None): 
     T, state_dim, obs_dim, dt = model.N, model.state_dim, model.obs_dim, model.dt
     torch.manual_seed(seed)
     print('seed', seed)
@@ -205,12 +206,20 @@ def train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
     # Save output
     grad_type = 'nat' if optimize_natparams else 'reg'
     optim_param_name = 'mu' if optimize_mu else 'info'
-    save_dir = (f'./results/sim/{model.__class__.__name__}'
-                f'-{model.diffusion_type}/{grad_type}'
-                f'grad_analytical_init_{optim_param_name}')
+
+    if test_name is not None:
+        save_dir = './results/sim/{}'.format(test_name)
+    else:
+        save_dir = (f'./results/sim/{model.__class__.__name__}'
+                    f'-{model.diffusion_type}/')
+
     if not os.path.exists(save_dir):
         os.makedirs(save_dir)
-    out_file = '{}/out_true_high_SOC_noise.pt'.format(save_dir)
+
+    if run_name is not None:
+        out_file = f'{save_dir}/out_{run_name}.pt'
+    else:
+        out_file = f'{save_dir}/{grad_type}grad_analytical_init_{optim_param_name}.pt'
     torch.save(out, out_file, pickle_module=dill)
     print('Output saved to', out_file)
 

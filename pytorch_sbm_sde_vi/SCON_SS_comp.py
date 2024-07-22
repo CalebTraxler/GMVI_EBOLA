@@ -1,4 +1,4 @@
-run_name = '716_test'
+test_name = 'SCON-SS/722_test'
 
 import sys, os
 
@@ -38,7 +38,7 @@ num_samples = 32
 print_every = 50
 
 # load p(theta) and p(x0)
-load_dir = 'data/scon/SCON-C_T100_high_SOC_noise'
+load_dir = 'data/scon/SCON-SS_T100_high_SOC_noise'
 
 theta_file = '{}/p_theta.pt'.format(load_dir)
 model.p_theta, model.param_names = torch.load(theta_file, map_location=device)
@@ -63,51 +63,37 @@ y_dict = {'theta': theta,
 # y_dict = torch.load(data_file, map_location=device)
 
 init_file = None
-save_dir = 'results/sim/SCON-SS/{}'.format(run_name)
-if not os.path.exists(save_dir):
-    os.makedirs(save_dir)
 
 # Natural Gradient Descent
 infer_lr = 1e-2 * batch_size
 
 out_nat = train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
                          seed=seed, print_every=print_every, nat_grad=True,
-                         num_samples_prior=num_samples_prior, init_file=init_file)
-
-out_file = '{}/out_nat.pt'.format(save_dir)
-torch.save(out_nat, out_file)
-print('Output saved to', out_file)
+                         num_samples_prior=num_samples_prior, init_file=init_file,
+                         test_name=test_name, run_name='nat')
 
 # Natural Gradient Descent with Normalized Gradients
 infer_lr = 1e-4 * batch_size
 out_norm = train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
                          seed=seed, print_every=print_every, nat_grad=True,
-                         num_samples_prior=num_samples_prior, init_file=init_file, normalize_grads=True)
-
-out_file = '{}/out_nat_normalized.pt'.format(save_dir)
-torch.save(out_norm, out_file)
-print('Output saved to', out_file)
+                         num_samples_prior=num_samples_prior, init_file=init_file, normalize_grads=True,
+                         test_name=test_name, run_name='nat_normalized')
 
 # Regular Gradient Descent
 infer_lr = 2e-6 * batch_size
 out_reg = train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
                          seed=seed, print_every=print_every, nat_grad=False,
-                         num_samples_prior=num_samples_prior, init_file=init_file)
-
-out_file = '{}/out_reg.pt'.format(save_dir)
-torch.save(out_reg, out_file)
-print('Output saved to', out_file)
+                         num_samples_prior=num_samples_prior, init_file=init_file,
+                         test_name=test_name, run_name='reg')
 
 # Regular Gradient Descent, Adam
 infer_lr = 2e-6 * batch_size
 out_adam = train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
                          seed=seed, print_every=print_every, nat_grad=False,
-                         num_samples_prior=num_samples_prior, init_file=init_file, automatic=True)
+                         num_samples_prior=num_samples_prior, init_file=init_file, automatic=True,
+                         test_name=test_name, run_name='adam')
 
-out_file = '{}/out_reg.pt'.format(save_dir)
-torch.save(out_adam, out_file)
-print('Output saved to', out_file)
-
+save_dir = './results/sim/{}'.format(test_name)
 plot_file = '{}/losses.png'.format(save_dir)
 
 plt.plot(out_nat['losses'], label="natural gradient")
