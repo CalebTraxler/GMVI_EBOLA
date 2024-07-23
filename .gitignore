@@ -5,3 +5,5 @@ pytorch_sbm_sde_vi/notebooks
 pytorch_sbm_sde_vi/results
 pytorch_sbm_sde_vi/logs
 *.pyc
+*.sh
+*.out

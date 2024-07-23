@@ -93,13 +93,33 @@ out_adam = train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samp
                          num_samples_prior=num_samples_prior, init_file=init_file, automatic=True,
                          test_name=test_name, run_name='adam')
 
+# Regular Gradient Descent, Adam, Cholesky eta
+infer_lr = 2e-6 * batch_size
+out_adam_chol_eta = train_analytic(
+    device, model, infer_lr, infer_iters, y_dict, num_samples,
+    seed=seed, print_every=print_every, nat_grad=False, 
+    optimize_natparams=False, optimize_mu=False,
+    num_samples_prior=num_samples_prior, init_file=init_file, automatic=True,
+    test_name=test_name, run_name='adam_chol_eta')
+
+# Regular Gradient Descent, Adam, Cholesky mu
+infer_lr = 5e-5 * batch_size
+out_adam_chol_mu = train_analytic(
+    device, model, infer_lr, infer_iters, y_dict, num_samples,
+    seed=seed, print_every=print_every, nat_grad=False, 
+    optimize_natparams=False, optimize_mu=True,
+    num_samples_prior=num_samples_prior, init_file=init_file, automatic=True,
+    test_name=test_name, run_name='adam_chol_mu')
+
 save_dir = './results/sim/{}'.format(test_name)
 plot_file = '{}/losses.png'.format(save_dir)
-
+plt.figure(figsize=(10, 6))
 plt.plot(out_nat['losses'], label="natural gradient")
 plt.plot(out_norm['losses'], label="natural gradient + Normalized lr")
 plt.plot(out_reg['losses'], label="regular gradient")
 plt.plot(out_adam['losses'], label="regular gradient + Adam")
+plt.plot(out_adam_chol_eta['losses'], label=r"regular gradient + Adam + Cholesky $\eta$")
+plt.plot(out_adam_chol_mu['losses'], label=r"regular gradient + Adam + Cholesky $\mu$")
 plt.title("SCON-SS")
 plt.xlabel("Optimization Step")
 plt.ylabel("Loss")
