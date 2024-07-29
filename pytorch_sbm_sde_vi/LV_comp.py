@@ -80,11 +80,11 @@ out_nat = train_analytic(device, model, infer_lr, infer_iters, y_dict, num_sampl
                          test_name=test_name, run_name='nat')
 
 # Natural Gradient Descent with Normalized Gradients
-infer_lr = 1e-7 * batch_size
+infer_lr = 1e-3 * batch_size
 out_norm = train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
                          seed=seed, print_every=print_every, nat_grad=True,
                          num_samples_prior=num_samples_prior, init_file=init_file, normalize_grads=True,
-                         test_name=test_name, run_name='nat_normalized')
+                         lr_decay_factor=10., test_name=test_name, run_name='nat_normalized')
 
 # Regular Gradient Descent
 infer_lr = 1e-10 * batch_size

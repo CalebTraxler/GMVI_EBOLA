@@ -221,7 +221,8 @@ def infer(*args, **kwargs):
 # Full optimization manual (works for semi-amortized unrolled gradient)
 def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx, max_grad_norm=None,
                     nat_grad=False, optimize_natparams=True, optimize_mu=False, seed=None, train_mode=True, 
-                    num_samples_prior=500, print_every=False, debug_mode=False, skip_encode=False, normalize_grads=False):
+                    num_samples_prior=500, print_every=False, debug_mode=False, skip_encode=False, 
+                    lr_decay_factor=1., normalize_grads=False):
     if not skip_encode:
         prior_features, obs_features = get_encoder_input(model, theta, y, num_samples=num_samples_prior)
         # prior_features: (mu_x, cov_pair_x)
@@ -245,6 +246,15 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
     # Fully-optimized inference loop
     batch_size = y.shape[0]
     pbar = tqdm(total=infer_iters + 1, file=sys.stdout)
+    starting_lr = infer_lr
+    ending_lr = infer_lr * lr_decay_factor
+
+    if normalize_grads:
+        m = (0., 0., 0.)
+        v = 0.
+        beta_m = 0.2
+        beta_v = 0.2
+
     for jt in range(infer_iters + 1):
 
         try:
@@ -267,10 +277,16 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
                 g = clip_grad_norm(g, max_grad_norm)
 
             if normalize_grads:
-                g_norm = (g[0]**2).sum([-2,-1]) + (g[1]**2).sum([-3,-2,-1]) + (g[2]**2).sum([-3,-2,-1])
-                g_norm = (g_norm/g[0][0].numel()/g[1][0].numel()/g[2][0].numel()).sqrt().unsqueeze(-1).unsqueeze(-1)
-                g = g[0]/g_norm, g[1]/g_norm.unsqueeze(-1), g[2]/g_norm.unsqueeze(-1)
+                g_norm = (g[0]**2).sum([-2,-1]) + (g[1]**2).sum([-3,-2,-1]) + (g[2]**2).sum([-3,-2,-1]) + 1e-6
+                v = beta_v * v + (1-beta_v) * g_norm.unsqueeze(-1).unsqueeze(-1)
+                v_hat = (v/(1-beta_v**(jt+1))).sqrt()
 
+                m = (beta_m * m[0] + (1-beta_m) * g[0], beta_m * m[1] + (1-beta_m) * g[1], beta_m * m[2] + (1-beta_m) * g[2])
+                m_hat = (m[0]/(1-beta_m**(jt+1)), m[1]/(1-beta_m**(jt+1)), m[2]/(1-beta_m**(jt+1)))
+
+                g = m_hat[0]/v_hat, m_hat[1]/v_hat.unsqueeze(-1), m_hat[2]/v_hat.unsqueeze(-1)
+
+            infer_lr = starting_lr * (1-jt/infer_iters) + ending_lr * (jt/infer_iters)
             q_x.step(infer_lr, g)
         pbar.update(1)
             

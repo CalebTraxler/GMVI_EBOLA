@@ -142,7 +142,7 @@ def create_GaussMarkovCholeskyAnalytic(optimize_natparams):
 
 def train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
                    seed=0, print_every=10, nat_grad=False, optimize_natparams=True, 
-                   optimize_mu=False, num_samples_prior=500, debug_mode=False, 
+                   optimize_mu=False, num_samples_prior=500, debug_mode=False, lr_decay_factor=1.,
                    max_grad_norm=None, init_file=None, automatic=False, normalize_grads=False,
                    test_name=None, run_name=None): 
     T, state_dim, obs_dim, dt = model.N, model.state_dim, model.obs_dim, model.dt
@@ -187,7 +187,8 @@ def train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
                   nat_grad=nat_grad, optimize_mu=optimize_mu,
                   seed=None, train_mode=False, num_samples_prior=num_samples_prior,
                   print_every=print_every, debug_mode=debug_mode, 
-                  skip_encode=skip_encode, max_grad_norm=max_grad_norm, normalize_grads=normalize_grads)
+                  skip_encode=skip_encode, max_grad_norm=max_grad_norm, 
+                  lr_decay_factor=lr_decay_factor, normalize_grads=normalize_grads)
     if loss is not None:
         print('Inference successful - final loss:', loss.item())
     else:
