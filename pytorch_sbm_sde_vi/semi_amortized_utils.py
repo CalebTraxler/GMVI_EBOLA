@@ -295,7 +295,7 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
 # Full optimization using Torch optimizer (potentially doesn't work for semi-amortized unrolled gradient)
 def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx, max_grad_norm=None,
                       nat_grad=False, optimize_natparams=True, optimize_mu=False, seed=None, 
-                      train_mode=True, num_samples_prior=500, print_every=False,
+                      train_mode=True, num_samples_prior=500, print_every=False, lr_decay_factor=1.,
                       debug_mode=False, skip_encode=False):
     if not skip_encode:
         prior_features, obs_features = get_encoder_input(model, theta, y, num_samples=num_samples_prior)
@@ -329,13 +329,17 @@ def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, 
     # Fully-optimized inference loop
     batch_size = y.shape[0]
     pbar = tqdm(total=infer_iters + 1, file=sys.stdout)
+    starting_lr = infer_lr
+    ending_lr = infer_lr * lr_decay_factor
+
     for jt in range(infer_iters + 1):
         optimizer.zero_grad()
 
         try:
             loss, nat_params, mean_params, seq_loss = calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None)
-        except ValueError:
+        except ValueError as e:
             print("Exiting early on iteration {}".format(jt))
+            print(e)
             return loss, loss_hist, seq_losses, q_x_init
 
         loss_hist.append(loss.item())
@@ -356,6 +360,9 @@ def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, 
                 q_x.info.grad, q_x.chol_diag.grad, q_x.chol_off.grad = g
             else:
                 q_x.mu.grad, q_x.chol_diag.grad, q_x.chol_off.grad = g
+
+            for g in optimizer.param_groups:
+                g['lr'] = starting_lr * (1-jt/infer_iters) + ending_lr * (jt/infer_iters)
 
             optimizer.step()
             

@@ -179,7 +179,7 @@ def train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
             infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx,
                   nat_grad=nat_grad, optimize_mu=optimize_mu,
                   seed=None, train_mode=False, num_samples_prior=num_samples_prior,
-                  print_every=print_every, debug_mode=debug_mode, 
+                  print_every=print_every, debug_mode=debug_mode, lr_decay_factor=lr_decay_factor,
                   skip_encode=skip_encode, max_grad_norm=max_grad_norm)
     else:
         loss, loss_hist, seq_losses, q_x_init = \

@@ -137,39 +137,38 @@ class Model(nn.Module):
         else:
             self.fix_obs_scale = fix_obs_scale
 
-        out = []
-        if theta is None:
-            theta = self.p_theta.sample((num_samples, )).to(self.device)
-            out.append(theta)
+        all_theta = None
+        init_theta = theta
+        all_x = torch.zeros((num_samples, self.N, self.state_dim), device=self.device)
+        all_y_idx = torch.zeros_like(all_x[...,0]).bool()
+        all_y = torch.zeros_like(all_x)
 
-        # Generate latent states
-        x = torch.zeros((num_samples, self.N, self.state_dim), device=self.device)
-        x_dist = D.transformed_distribution.TransformedDistribution(self.p_x0, self.transform)
-        x_prev = x_dist.sample((num_samples, )).to(self.device)
-        x[:, 0, :] = x_prev
-        for t in range(1, self.N):
-            x_prev = x_prev.unsqueeze(1)
-            loc = x_prev + self.alpha(x_prev, theta) * self.dt
-            cov = self.beta(x_prev, theta) * self.dt
-            x_base = D.multivariate_normal.MultivariateNormal(loc=loc, covariance_matrix=cov)
-            x_dist = D.transformed_distribution.TransformedDistribution(x_base, self.transform)
-            x_prev = x_dist.sample().to(self.device)[:,0]
-            x[:, t, :] = x_prev
-        out.append(x)
+        rejected = torch.ones(num_samples).to(all_x.device).bool()
+        num_samples = rejected.sum()
+        if reject_fn is None:
+            reject_fn = lambda x: False
 
-        # Generate observations
-        if obs_rate is not None:
+        while num_samples > 0:
+            if init_theta is None:
+                theta = self.p_theta.sample((num_samples, )).to(self.device)
 
-            # initialize rejection sampling
-            rejected = torch.ones(num_samples).to(x.device).bool()
-            num_samples = rejected.sum()
-            all_y_idx = torch.zeros_like(x[...,0]).bool()
-            all_y = torch.zeros_like(x)
-            if reject_fn is None:
-                reject_fn = lambda x: False
+            # Generate latent states
+            x = torch.zeros_like(all_x[rejected])
+            x_dist = D.transformed_distribution.TransformedDistribution(self.p_x0, self.transform)
+            x_prev = x_dist.sample((num_samples, )).to(self.device)
+            x[:, 0, :] = x_prev
+            for t in range(1, self.N):
+                x_prev = x_prev.unsqueeze(1)
+                loc = x_prev + self.alpha(x_prev, theta) * self.dt
+                cov = self.beta(x_prev, theta) * self.dt
+                x_base = D.multivariate_normal.MultivariateNormal(loc=loc, covariance_matrix=cov)
+                x_dist = D.transformed_distribution.TransformedDistribution(x_base, self.transform)
+                x_prev = x_dist.sample().to(self.device)[:,0]
+                x[:, t, :] = x_prev
 
-            # while there's still rejected samples
-            while num_samples > 0:
+            y = None
+            # Generate observations
+            if obs_rate is not None:
 
                 # Generate observation times ~ Poisson
                 dist = D.poisson.Poisson(torch.tensor(obs_rate))
@@ -187,8 +186,8 @@ class Model(nn.Module):
                     y_idx[i][tmp[i]] = True # update observation times
 
                     # Generate y
-                    loc = x[rejected][i][y_idx[i]]
-                    sigma_y = theta_obs[rejected][i] if theta_obs.ndim > 0 else theta_obs
+                    loc = x[i][y_idx[i]]
+                    sigma_y = theta_obs[i] if theta_obs.ndim > 0 else theta_obs
                     scale = sigma_y if self.fix_obs_scale else loc * sigma_y
                     p_y_base = D.normal.Normal(loc=loc, scale=scale)
                     p_y = D.transformed_distribution.TransformedDistribution(p_y_base, self.transform)
@@ -196,36 +195,54 @@ class Model(nn.Module):
                     y[i][y_idx[i]] = y_sample
 
                     # reject if first observation is past time horizon, or if reject_fn is triggererd
-                    tmp_rejected[i] = (tmp[i,0] >= self.N) or reject_fn(y[i][y_idx[i]])
+                    tmp_rejected[i] = (tmp[i,0] >= self.N) or reject_fn(y[i][y_idx[i]]) or reject_fn(x[i])
 
+            elif obs_times is not None:
+                obs_idx = [(row / self.dt).long() for row in obs_times]
+            elif obs_idx is not None:
+                obs_idx = obs_idx
+            else:
+                obs_idx = None
+
+            if obs_idx is not None:
+                theta_obs = self.get_obs_sd(theta)
+
+                # Sample y
+                y = []
+                for i, y_idx in enumerate(obs_idx):
+                    loc = x[i, y_idx, :]
+                    sigma_y = theta_obs[i] if theta_obs.ndim > 0 else theta_obs
+                    scale = sigma_y if self.fix_obs_scale else loc * sigma_y
+                    p_y_base = D.normal.Normal(loc=loc, scale=scale)
+                    p_y = D.transformed_distribution.TransformedDistribution(p_y_base, self.transform)
+                    y_sample = p_y.sample().to(self.device) + 1e-6
+                    y.append(y_sample) # (num_obs, obs_dim)
+                y, y_idx = torch.stack(y), torch.stack(obs_idx)
+                tmp_rejected = torch.zeros_like(rejected[rejected]).bool()
+                for i in range(num_samples):
+                    tmp_rejected[i] = reject_fn(y[i]) or reject_fn(x[i])
+
+            if all_theta is None:
+                all_theta = theta
+            else:
+                all_theta[rejected] = theta
+            all_x[rejected] = x
+            if y is not None:
                 all_y_idx[rejected] = y_idx
                 all_y[rejected] = y
-                rejected[rejected.clone()] = tmp_rejected
-                num_samples = rejected.sum()
+            else:
+                tmp_rejected = torch.zeros_like(rejected[rejected]).bool()
+                for i in range(num_samples):
+                    tmp_rejected[i] = reject_fn(x[i])
 
+            rejected[rejected.clone()] = tmp_rejected
+            num_samples = rejected.sum()
+#             print(torch.where(rejected))
+
+        out = []
+        if init_theta is None:
+            out.append(all_theta)
+        out.append(all_x)
+        if y is not None:
             out.extend([all_y, all_y_idx])
-            return out
-
-        elif obs_times is not None:
-            obs_idx = [(row / self.dt).long() for row in obs_times]
-        elif obs_idx is not None:
-            obs_idx = obs_idx
-        else:
-            obs_idx = None
-
-        if obs_idx is not None:
-            theta_obs = self.get_obs_sd(theta)
-
-            # Sample y
-            y = []
-            for i, y_idx in enumerate(obs_idx):
-                loc = x[i, y_idx, :]
-                sigma_y = theta_obs[i] if theta_obs.ndim > 0 else theta_obs
-                scale = sigma_y if self.fix_obs_scale else loc * sigma_y
-                p_y_base = D.normal.Normal(loc=loc, scale=scale)
-                p_y = D.transformed_distribution.TransformedDistribution(p_y_base, self.transform)
-                y_sample = p_y.sample().to(self.device) + 1e-6
-                y.append(y_sample) # (num_obs, obs_dim)
-            out.extend([torch.stack(y), torch.stack(obs_idx)])
-
-        return out  # (num_samples, T, state_dim)
+        return out
