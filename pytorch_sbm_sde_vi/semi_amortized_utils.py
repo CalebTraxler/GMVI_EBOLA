@@ -222,17 +222,18 @@ def infer(*args, **kwargs):
 def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx, max_grad_norm=None,
                     nat_grad=False, optimize_natparams=True, optimize_mu=False, seed=None, train_mode=True, 
                     num_samples_prior=500, print_every=False, debug_mode=False, skip_encode=False, 
-                    lr_decay_factor=1., normalize_grads=False):
+                    lr_decay_factor=1., normalize_grads=False, copy_init=True):
     if not skip_encode:
         prior_features, obs_features = get_encoder_input(model, theta, y, num_samples=num_samples_prior)
         # prior_features: (mu_x, cov_pair_x)
         # obs_features: (y, sigma_y)
         q_x.encode(obs_features, y_idx, theta=prior_features, debug_mode=debug_mode)
-    else:
-        print('Skipped encode')
 
     # Save initial state of q(x)
-    q_x_init = copy.deepcopy(q_x)
+    if copy_init:
+        q_x_init = copy.deepcopy(q_x)
+    else:
+        q_x_init = None
 
     loss = np.inf
     loss_hist = []
@@ -245,7 +246,8 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
     
     # Fully-optimized inference loop
     batch_size = y.shape[0]
-    pbar = tqdm(total=infer_iters + 1, file=sys.stdout)
+    if not train_mode:
+        pbar = tqdm(total=infer_iters + 1, file=sys.stdout)
     starting_lr = infer_lr
     ending_lr = infer_lr * lr_decay_factor
 
@@ -266,7 +268,7 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
         loss_hist.append(loss.item())
         seq_losses.append(seq_loss)
 
-        if print_every > 0 and jt%print_every == 0 and jt < infer_iters:
+        if print_every > 0 and jt%print_every == 0 and jt < infer_iters and not train_mode:
             pbar.write('Iterative refinement {} loss: {}'.format(jt, loss))
         
         if jt < infer_iters:
@@ -287,8 +289,10 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
                 g = m_hat[0]/v_hat, m_hat[1]/v_hat.unsqueeze(-1), m_hat[2]/v_hat.unsqueeze(-1)
 
             infer_lr = starting_lr * (1-jt/infer_iters) + ending_lr * (jt/infer_iters)
-            q_x.step(infer_lr, g)
-        pbar.update(1)
+            q_x.step(infer_lr, g, train_mode)
+        
+        if not train_mode:
+            pbar.update(1)
             
     return loss, loss_hist, seq_losses, q_x_init
 

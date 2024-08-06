@@ -9,7 +9,10 @@ from transform import *
 from semi_amortized_utils import *
 from architectures.GMVI_nat import GaussMarkovNatParam
 from scipy.cluster.vq import kmeans
+from tqdm import tqdm
+import os
 import sys
+import dill
 
 class GaussMarkovCholeskyLC(GaussMarkovNatParam):
     def __init__(self, T, state_dim, K=16, transform=None, net_arch=None, net_init={}):
@@ -37,7 +40,7 @@ class GaussMarkovCholeskyLC(GaussMarkovNatParam):
 
         if 'chol_diag_prior_vals' in net_init.keys():
             net_init['chol_diag_prior_vals'].shape == (self.K, self.state_dim, self.state_dim)
-            self.chol_diag_prior_vals = nn.Parameter(net_init['chol_diag_prior_vals'])
+            self.chol_diag_prior_vals = net_init['chol_diag_prior_vals'] #nn.Parameter(net_init['chol_diag_prior_vals'])
         else:
             raise NotImplementedError
 
@@ -82,17 +85,18 @@ class GaussMarkovCholeskyLC(GaussMarkovNatParam):
         # Lambda_x
         lambda_prior_probs = torch.softmax(self.chol_diag_prior_net(h_theta),-1) # (batch_size, T, K)
         lambda_diag_prior_vals, _ = self.unc_to_nat(self.chol_diag_prior_vals, None, unc_diag=True)
+        self.lambda_prior_probs = lambda_prior_probs.detach()
         chol_diag_prior_vals = torch.linalg.cholesky(self.weighted_sum(lambda_prior_probs, lambda_diag_prior_vals))     # (B, T, D, D)
         chol_off_prior_vals = self.chol_off_prior_vals * torch.ones(batch_size, lambda_prior_probs.shape[-2]-1, 1, 1, device=self.device)   # (B, T, D, D) 
         lambda_diag_prior, lambda_off_prior = self.unc_to_nat(chol_diag_prior_vals, chol_off_prior_vals, unc_diag=False)
-
+        self.lambda_diag_prior, self.lambda_off_prior = lambda_diag_prior.detach(), lambda_off_prior.detach()
         # Obs contribution: Cholesky_inv(diag_y)
         chol_diag_obs_out = self.chol_diag_obs(h_y).reshape(batch_size, -1, self.state_dim, self.state_dim).tril() # (batch_size, num_obs, state_dim, state_dim)
         lambda_diag_obs, _ = self.unc_to_nat(chol_diag_obs_out) # (batch_size, num_obs, state_dim, state_dim)
 
         # Lambda = Cholesky_inv(diag_x, off_x) + Cholesky_inv(diag_y)
-        lambda_diag_post = lambda_diag_prior * torch.ones((batch_size, 1, 1, 1), device=self.device) # (batch_size, T, D, D)
-        lambda_off_post = lambda_off_prior * torch.ones((batch_size, 1, 1, 1), device=self.device)   # (batch_size, T - 1, D, D)
+        lambda_diag_post = lambda_diag_prior
+        lambda_off_post = lambda_off_prior
         if obs_idx.dtype is torch.bool:
             mask = obs_idx.unsqueeze(-1).unsqueeze(-1)
             lambda_diag_obs = torch.where(mask, lambda_diag_obs, torch.zeros_like(lambda_diag_obs))
@@ -108,6 +112,7 @@ class GaussMarkovCholeskyLC(GaussMarkovNatParam):
     def encode_eta(self, h_theta, h_y, loc_prior, obs, obs_idx, lambda_diag_prior, lambda_off_prior, lambda_diag_obs, row_idx):
         # Prior contribution: Lambda_x mu_x
         batch_size, num_obs, _ = h_y.shape
+        self.loc_prior_val = loc_prior
         if h_theta is not None:
             loc_prior_out = self.loc_prior(h_theta) + loc_prior # manually add in location prior
         else:
@@ -144,6 +149,8 @@ class GaussMarkovCholeskyLC(GaussMarkovNatParam):
         h_theta = self.net_prior(theta_input)  # (batch_size, T, num_units)
 
         obs_input = torch.cat([data[0], data[1]], -1)
+        self.y = data[0]
+        self.obs_lps = data[1]
         h_y = self.net_obs(obs_input)          # (batch_size, num_obs, num_units)
 
         # Reset precision (inv(covariance)) parameters
@@ -156,12 +163,22 @@ class GaussMarkovCholeskyLC(GaussMarkovNatParam):
         self.info = self.encode_eta(h_theta, h_y, loc_prior, data[0], obs_idx, *lambda_tmp)
         self.info.retain_grad()          # (batch_size, T, D)
 
-    def step(self, lr, g):
+    def step(self, lr, g, train_mode=False):
         info_grad, chol_diag_grad, chol_off_grad = g
         self.info = self.info - lr * info_grad
-        self.chol_diag = self.chol_diag - lr * chol_diag_grad
-        self.chol_off = self.chol_off - lr * chol_off_grad
+        if not train_mode:
+            self.info = self.info.detach().requires_grad_()
 
+        if type(lr) is float:
+            lr_mat = lr
+        else:
+            lr_mat = lr.unsqueeze(-1)
+
+        self.chol_diag = self.chol_diag - lr_mat * chol_diag_grad
+        self.chol_off = self.chol_off - lr_mat * chol_off_grad
+        if not train_mode:
+            self.chol_diag = self.chol_diag.detach().requires_grad_()
+            self.chol_off = self.chol_off.detach().requires_grad_()
         
 def get_cov_clusters(model, theta, num_samples, K):
     _, cov_pair_prior = get_prior_features(model, theta, num_samples)
@@ -171,21 +188,21 @@ def get_cov_clusters(model, theta, num_samples, K):
     lambda_diag_prior, lambda_off_prior = block_trid_inv(cov_diag_prior, cov_off_prior)
 
     # get centroids
-    data = lambda_diag_prior.reshape(-1, 4)
+    data = lambda_diag_prior.reshape(-1, model.state_dim ** 2)
     centroids = kmeans(data.cpu(), K)[0]
     
     # get off-diagonal initialization
     chol_off = GaussMarkovNatParam(None).nat_to_unc(lambda_diag_prior, lambda_off_prior)[1]
-    return torch.tensor(centroids.reshape(K, 2, 2)).to(theta.device), chol_off.mean(0).mean(0)
+    return torch.tensor(centroids.reshape(K, model.state_dim, model.state_dim)).to(theta.device), chol_off.mean(0).mean(0)
 
 
 def initialize_network(model, theta, num_samples, K):
     centroids, off = get_cov_clusters(model, theta, num_samples, K) # 1000, 16
-    centroids = LowerCholeskyTransform(SoftplusTransform()).inv(centroids/10)
+    centroids = LowerCholeskyTransform(SoftplusTransform()).inv(centroids)
 
     net_prior_arch = {'n_layers': 3,
                       'n_in': model.state_dim + model.state_dim**2, #(y_t, )
-                      'n_units': 16,
+                      'n_units': 128,
                       'connection_type': 'residual',
                       'activation': 'relu',
                       'batch_norm': False,
@@ -195,7 +212,7 @@ def initialize_network(model, theta, num_samples, K):
     
     net_obs_arch = {'n_layers': 3,
                     'n_in': 2 * model.state_dim,
-                    'n_units': 16,
+                    'n_units': 128,
                     'connection_type': 'residual',
                     'activation': 'relu',
                     'batch_norm': False,
@@ -207,19 +224,23 @@ def initialize_network(model, theta, num_samples, K):
                 'net_obs': net_obs_arch}
 
     net_init = {'chol_diag_prior_vals': centroids,
-                'chol_off_prior_vals': off/20} # arbitrarily reduce the amount of correlation to prevent "not PSD"
+                'chol_off_prior_vals': off/2} # arbitrarily reduce the amount of correlation to prevent "not PSD"
     
     return GaussMarkovCholeskyLC(model.N, model.state_dim, 
                                  K=K, transform=model.transform, 
                                  net_arch=net_arch, net_init=net_init)
 
-def train_amortized(model, theta, y, y_idx, K, 
-                    num_samples_prior, num_samples,
-                    infer_iters, infer_lr, print_every):
+def train_amortized(model, theta, y, y_idx, K, num_samples_prior, 
+                    num_samples, infer_iters, infer_lr, print_every, 
+                    init_file=None, test_name=None, run_name=None):
 
-    prior_features, obs_features = get_encoder_input(model, theta, y,
-                                                     num_samples=num_samples_prior)
-    q_x = initialize_network(model, theta, num_samples_prior, K)
+    if init_file is None:
+        prior_features, obs_features = get_encoder_input(model, theta, y,
+                                                         num_samples=num_samples_prior)
+        q_x = initialize_network(model, theta, num_samples_prior, K)
+    else:
+        q_x = torch.load(init_file)
+
     q_x_init = copy.deepcopy(q_x)
     q_x_init.encode(obs_features, y_idx, theta=prior_features)
 
@@ -230,12 +251,15 @@ def train_amortized(model, theta, y, y_idx, K,
     
     # Fully-optimized inference loop
     batch_size = y.shape[0]
+    pbar = tqdm(total=infer_iters + 1, file=sys.stdout)
+
     for jt in range(infer_iters + 1):
         optimizer.zero_grad()
 
         try:
             q_x.encode(obs_features, y_idx, theta=prior_features)
-            loss, nat_params, mean_params, seq_loss = calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None)
+            loss, nat_params, mean_params, seq_loss = calc_elbo(num_samples, q_x, model, 
+                                                                theta, y, y_idx, seed=None)
         except ValueError:
             print("Exiting early on iteration {}".format(jt))
             break
@@ -244,18 +268,200 @@ def train_amortized(model, theta, y, y_idx, K,
         seq_losses.append(seq_loss)
 
         if print_every > 0 and jt%print_every == 0 and jt < infer_iters:
-            print('Iterative refinement {} loss: {}'.format(jt, loss))
+            pbar.write('Iterative refinement {} loss: {}'.format(jt, loss))
         
         if jt < infer_iters:
             # Backward and step
             loss.backward()
             optimizer.step()
 
+        pbar.update(1)
+
     print('Inference successful - final loss:', loss.item())
+    # allows for deepcopying
+    q_x.info = q_x.info.detach().requires_grad_()
+    q_x.chol_diag = q_x.chol_diag.detach().requires_grad_()
+    q_x.chol_off = q_x.chol_off.detach().requires_grad_()
 
     out = {'q_x': q_x,
            'q_x_init': q_x_init,
            'losses': loss_hist,
            'seq_losses': seq_losses}
+
+    # Save output
+    grad_type = 'reg'#'nat' if nat_grad else 'reg'
+    optim_param_name = 'info' #'mu' if optimize_mu else 'info'
+
+    if test_name is not None:
+        save_dir = './results/sim/{}'.format(test_name)
+    else:
+        save_dir = (f'./results/sim/{model.__class__.__name__}'
+                    f'-{model.diffusion_type}/')
+
+    if not os.path.exists(save_dir):
+        os.makedirs(save_dir)
+
+    if run_name is not None:
+        out_file = f'{save_dir}/out_{run_name}.pt'
+    else:
+        out_file = f'{save_dir}/{grad_type}grad_analytical_init_{optim_param_name}.pt'
+    torch.save(out, out_file, pickle_module=dill)
+    print('Output saved to', out_file)
+
+    return out
+
+def train_refine(q_x, device, model, infer_lr, infer_iters, y_dict, num_samples,
+                   seed=0, print_every=10, nat_grad=False, optimize_natparams=True, 
+                   optimize_mu=False, num_samples_prior=500, debug_mode=False, lr_decay_factor=1.,
+                   max_grad_norm=None, init_file=None, automatic=False, normalize_grads=False,
+                   train_mode=False, test_name=None, run_name=None): 
+    torch.manual_seed(seed)
+    print('seed', seed)
+    print('device', device)
+    sys.stdout.flush()
+
+    theta, y, y_idx = y_dict['theta'], y_dict['y'], y_dict['y_idx']
+    if automatic:
+        loss, loss_hist, seq_losses, q_x_init = \
+            infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx,
+                  nat_grad=nat_grad, optimize_mu=optimize_mu,
+                  seed=None, train_mode=train_mode, num_samples_prior=num_samples_prior,
+                  print_every=print_every, debug_mode=debug_mode, lr_decay_factor=lr_decay_factor,
+                  skip_encode=True, max_grad_norm=max_grad_norm)
+    else:
+        loss, loss_hist, seq_losses, q_x_init = \
+            infer(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx,
+                  nat_grad=nat_grad, optimize_mu=optimize_mu,
+                  seed=None, train_mode=train_mode, num_samples_prior=num_samples_prior,
+                  print_every=print_every, debug_mode=debug_mode, 
+                  skip_encode=True, max_grad_norm=max_grad_norm, 
+                  lr_decay_factor=lr_decay_factor, normalize_grads=normalize_grads)
+    if loss is not None:
+        print('Inference successful - final loss:', loss.item())
+    else:
+        loss_hist, nat_params, mean_params = loss_hist
+        print('Inference failed - final loss before breaking:', loss_hist[-1])
+    
+    out = {'q_x': q_x,
+           'q_x_init': q_x_init,
+           'losses': loss_hist,
+           'seq_losses': seq_losses}
+
+    if loss is None:
+        out['nat_params'] = nat_params
+        out['mean_params'], out['mean_params1'] = mean_params
+
+    # Save output
+    grad_type = 'nat' if nat_grad else 'reg'
+    optim_param_name = 'info' #'mu' if optimize_mu else 'info'
+
+    if test_name is not None:
+        save_dir = './results/sim/{}'.format(test_name)
+    else:
+        save_dir = (f'./results/sim/{model.__class__.__name__}'
+                    f'-{model.diffusion_type}/')
+
+    if not os.path.exists(save_dir):
+        os.makedirs(save_dir)
+
+    if run_name is not None:
+        out_file = f'{save_dir}/out_{run_name}.pt'
+    else:
+        out_file = f'{save_dir}/{grad_type}grad_analytical_init_{optim_param_name}.pt'
+    torch.save(out, out_file, pickle_module=dill)
+    print('Output saved to', out_file)
+
+    return out
+
+def train_semiamortized(model, theta, y, y_idx, K, num_samples_prior, 
+                        num_samples, infer_iters, infer_lr, print_every,
+                        inner_infer_iters, inner_infer_lr, automatic=False,
+                        nat_grad=False, normalize_grads=False, lr_decay_factor=1., 
+                        max_grad_norm=None, init_file=None, test_name=None, run_name=None):
+
+    if init_file is None:
+        prior_features, obs_features = get_encoder_input(model, theta, y,
+                                                         num_samples=num_samples_prior)
+        q_x = initialize_network(model, theta, num_samples_prior, K)
+    else:
+        q_x = torch.load(init_file)
+
+    q_x_init = copy.deepcopy(q_x)
+    q_x_init.encode(obs_features, y_idx, theta=prior_features)
+
+    optimizer = optim.Adam(q_x.parameters(), lr=infer_lr)
+    loss = np.inf
+    loss_hist = []
+    seq_losses = []
+    
+    # Fully-optimized inference loop
+    batch_size = y.shape[0]
+    pbar = tqdm(total=infer_iters + 1, file=sys.stdout)
+
+    for jt in range(infer_iters + 1):
+        optimizer.zero_grad()
+
+        try:
+            q_x.encode(obs_features, y_idx, theta=prior_features)
+            if automatic:
+                loss, _, seq_loss = infer_torch_optim(inner_infer_lr, inner_infer_iters, num_samples, 
+                                         q_x, model, theta, y, y_idx, nat_grad=nat_grad, 
+                                         optimize_mu=False, seed=None, train_mode=True, skip_encode=True, 
+                                         copy_init=False, print_every=print_every, debug_mode=False, 
+                                         lr_decay_factor=lr_decay_factor, max_grad_norm=max_grad_norm)[:3]
+            else:
+                loss, _, seq_loss = infer(inner_infer_lr, inner_infer_iters, num_samples,
+                             q_x, model, theta, y, y_idx, nat_grad=nat_grad, optimize_mu=False,
+                             seed=None, train_mode=True, skip_encode=True, copy_init=False,
+                             print_every=print_every, debug_mode=False, lr_decay_factor=lr_decay_factor,
+                             max_grad_norm=max_grad_norm, normalize_grads=normalize_grads)[:3]
+
+        except ValueError:
+            print("Exiting early on iteration {}".format(jt))
+            break
+
+        loss_hist.append(loss.item())
+        seq_losses.append(seq_loss[-1])
+
+        if print_every > 0 and jt%print_every == 0 and jt < infer_iters:
+            pbar.write('Iterative refinement {} loss: {}'.format(jt, loss))
+        
+        if jt < infer_iters:
+            # Backward and step
+            loss.backward()
+            optimizer.step()
+
+        pbar.update(1)
+
+    print('Inference successful - final loss:', loss.item())
+    # allows for deepcopying
+    q_x.info = q_x.info.detach().requires_grad_()
+    q_x.chol_diag = q_x.chol_diag.detach().requires_grad_()
+    q_x.chol_off = q_x.chol_off.detach().requires_grad_()
+
+    out = {'q_x': q_x,
+           'q_x_init': q_x_init,
+           'losses': loss_hist,
+           'seq_losses': seq_losses}
+
+    # Save output
+    grad_type = 'nat' if nat_grad else 'reg'
+    optim_param_name = 'info' #'mu' if optimize_mu else 'info'
+
+    if test_name is not None:
+        save_dir = './results/sim/{}'.format(test_name)
+    else:
+        save_dir = (f'./results/sim/{model.__class__.__name__}'
+                    f'-{model.diffusion_type}/')
+
+    if not os.path.exists(save_dir):
+        os.makedirs(save_dir)
+
+    if run_name is not None:
+        out_file = f'{save_dir}/out_{run_name}.pt'
+    else:
+        out_file = f'{save_dir}/{grad_type}grad_analytical_init_{optim_param_name}.pt'
+    torch.save(out, out_file, pickle_module=dill)
+    print('Output saved to', out_file)
 
     return out

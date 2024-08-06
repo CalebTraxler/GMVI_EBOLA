@@ -253,6 +253,10 @@ class GaussMarkovNatParam(ADVI):
                 chol_diag_grad = fwAD.unpack_dual(dual_chol_diag).tangent
                 chol_off_grad = fwAD.unpack_dual(dual_chol_off).tangent
 
+            if not create_graph:
+                info_grad = info_grad.detach()
+                chol_off_grad = chol_off_grad.detach()
+                chol_diag_grad = chol_diag_grad.detach()
         else:
             g = torch.autograd.grad(loss, (self.info, self.chol_diag, self.chol_off), create_graph=create_graph, retain_graph=retain_graph)
             info_grad, chol_diag_grad, chol_off_grad = g

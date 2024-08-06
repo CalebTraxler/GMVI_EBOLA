@@ -124,20 +124,27 @@ def create_GaussMarkovCholeskyAnalytic(optimize_natparams):
                 self.mu = self.mu_from_nat(chol_diag_posdef, self.chol_off, self.info).detach()
                 self.mu.requires_grad = True
 
-        def step(self, lr, g):
+        def step(self, lr, g, train_mode=False):
             if not self.optimize_mu:
                 info_grad, chol_diag_grad, chol_off_grad = g
-                self.info = (self.info - lr * info_grad).detach().requires_grad_()
+                self.info = self.info - lr * info_grad
+                if not train_mode:
+                    self.info = self.info.detach().requires_grad_()
             else:
                 mu_grad, chol_diag_grad, chol_off_grad = g
-                self.mu = (self.mu - lr * mu_grad).detach().requires_grad_()
+                self.mu = self.mu - lr * mu_grad
+                if not train_mode:
+                    self.mu = self.mu.detach().requires_grad_()
             if type(lr) is float:
                 lr_mat = lr
             else:
                 lr_mat = lr.unsqueeze(-1)
-            self.chol_diag = (self.chol_diag - lr_mat * chol_diag_grad).detach().requires_grad_()
-            self.chol_off = (self.chol_off - lr_mat * chol_off_grad).detach().requires_grad_()
-            
+            self.chol_diag = self.chol_diag - lr_mat * chol_diag_grad
+            self.chol_off = self.chol_off - lr_mat * chol_off_grad
+            if not train_mode:
+                self.chol_diag = self.chol_diag.detach().requires_grad_()
+                self.chol_off = self.chol_off.detach().requires_grad_()
+
     return GaussMarkovCholeskyAnalytic
 
 def train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
