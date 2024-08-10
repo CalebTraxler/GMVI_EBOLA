@@ -40,7 +40,8 @@ class GaussMarkovCholeskyLC(GaussMarkovNatParam):
 
         if 'chol_diag_prior_vals' in net_init.keys():
             net_init['chol_diag_prior_vals'].shape == (self.K, self.state_dim, self.state_dim)
-            self.chol_diag_prior_vals = net_init['chol_diag_prior_vals'] #nn.Parameter(net_init['chol_diag_prior_vals'])
+            self.chol_diag_prior_vals = nn.Parameter(net_init['chol_diag_prior_vals'])
+            self.learn_clusters=False
         else:
             raise NotImplementedError
 
@@ -82,9 +83,15 @@ class GaussMarkovCholeskyLC(GaussMarkovNatParam):
         # Prior contribution: Cholesky_inv(diag_x, off_x)
         batch_size, num_obs, _ = h_y.shape
         
+        if self.learn_clusters:
+            chol_diag_prior_vals = self.chol_diag_prior_vals
+        else:
+            with torch.no_grad():
+                chol_diag_prior_vals = self.chol_diag_prior_vals + 0.
+        
         # Lambda_x
         lambda_prior_probs = torch.softmax(self.chol_diag_prior_net(h_theta),-1) # (batch_size, T, K)
-        lambda_diag_prior_vals, _ = self.unc_to_nat(self.chol_diag_prior_vals, None, unc_diag=True)
+        lambda_diag_prior_vals, _ = self.unc_to_nat(chol_diag_prior_vals, None, unc_diag=True)
         self.lambda_prior_probs = lambda_prior_probs.detach()
         chol_diag_prior_vals = torch.linalg.cholesky(self.weighted_sum(lambda_prior_probs, lambda_diag_prior_vals))     # (B, T, D, D)
         chol_off_prior_vals = self.chol_off_prior_vals * torch.ones(batch_size, lambda_prior_probs.shape[-2]-1, 1, 1, device=self.device)   # (B, T, D, D) 
@@ -232,19 +239,29 @@ def initialize_network(model, theta, num_samples, K):
 
 def train_amortized(model, theta, y, y_idx, K, num_samples_prior, 
                     num_samples, infer_iters, infer_lr, print_every, 
-                    init_file=None, test_name=None, run_name=None):
+                    learn_clusters=False, init_file=None, 
+                    test_name=None, run_name=None):
 
+    prior_features, obs_features = get_encoder_input(model, theta, y,
+                                                     num_samples=num_samples_prior)
     if init_file is None:
-        prior_features, obs_features = get_encoder_input(model, theta, y,
-                                                         num_samples=num_samples_prior)
         q_x = initialize_network(model, theta, num_samples_prior, K)
+        optim_state = None
     else:
-        q_x = torch.load(init_file)
+        loaded = torch.load(init_file)
+        q_x = loaded['q_x']
+        optim_state = loaded.get('optim')
+        if type(q_x.chol_diag_prior_vals) is torch.Tensor:
+            q_x.chol_diag_prior_vals = torch.nn.Parameter(q_x.chol_diag_prior_vals)
+
+    q_x.learn_clusters = learn_clusters
 
     q_x_init = copy.deepcopy(q_x)
-    q_x_init.encode(obs_features, y_idx, theta=prior_features)
+#     q_x_init.encode(obs_features, y_idx, theta=prior_features)
 
     optimizer = optim.Adam(q_x.parameters(), lr=infer_lr)
+    if optim_state is not None:
+        optimizer.load_state_dict(optim_state)
     loss = np.inf
     loss_hist = []
     seq_losses = []
@@ -286,7 +303,8 @@ def train_amortized(model, theta, y, y_idx, K, num_samples_prior,
     out = {'q_x': q_x,
            'q_x_init': q_x_init,
            'losses': loss_hist,
-           'seq_losses': seq_losses}
+           'seq_losses': seq_losses,
+           'optim': optimizer.state_dict()}
 
     # Save output
     grad_type = 'reg'#'nat' if nat_grad else 'reg'
@@ -379,17 +397,32 @@ def train_semiamortized(model, theta, y, y_idx, K, num_samples_prior,
                         nat_grad=False, normalize_grads=False, lr_decay_factor=1., 
                         max_grad_norm=None, init_file=None, test_name=None, run_name=None):
 
+    prior_features, obs_features = get_encoder_input(model, theta, y,
+                                                     num_samples=num_samples_prior)
     if init_file is None:
-        prior_features, obs_features = get_encoder_input(model, theta, y,
-                                                         num_samples=num_samples_prior)
         q_x = initialize_network(model, theta, num_samples_prior, K)
+        optim_state = None
     else:
-        q_x = torch.load(init_file)
+        loaded = torch.load(init_file)
+        q_x = loaded['q_x']
+        optim_state = loaded.get('optim')
+        if type(q_x.chol_diag_prior_vals) is torch.Tensor:
+            q_x.chol_diag_prior_vals = torch.nn.Parameter(q_x.chol_diag_prior_vals)
+
+    if test_name is not None:
+        save_dir = './results/sim/{}'.format(test_name)
+    else:
+        save_dir = (f'./results/sim/{model.__class__.__name__}'
+                    f'-{model.diffusion_type}/')
+    if not os.path.exists(save_dir):
+        os.makedirs(save_dir)
 
     q_x_init = copy.deepcopy(q_x)
     q_x_init.encode(obs_features, y_idx, theta=prior_features)
 
     optimizer = optim.Adam(q_x.parameters(), lr=infer_lr)
+    if optim_state is not None:
+        optimizer.load_state_dict(optim_state)
     loss = np.inf
     loss_hist = []
     seq_losses = []
@@ -405,16 +438,17 @@ def train_semiamortized(model, theta, y, y_idx, K, num_samples_prior,
             q_x.encode(obs_features, y_idx, theta=prior_features)
             if automatic:
                 loss, _, seq_loss = infer_torch_optim(inner_infer_lr, inner_infer_iters, num_samples, 
-                                         q_x, model, theta, y, y_idx, nat_grad=nat_grad, 
+                                         q_x, model, theta, y, y_idx, nat_grad=nat_grad,
                                          optimize_mu=False, seed=None, train_mode=True, skip_encode=True, 
-                                         copy_init=False, print_every=print_every, debug_mode=False, 
+                                         copy_init=False, print_every=print_every, debug_mode=False, mean_loss=True,
                                          lr_decay_factor=lr_decay_factor, max_grad_norm=max_grad_norm)[:3]
             else:
                 loss, _, seq_loss = infer(inner_infer_lr, inner_infer_iters, num_samples,
                              q_x, model, theta, y, y_idx, nat_grad=nat_grad, optimize_mu=False,
                              seed=None, train_mode=True, skip_encode=True, copy_init=False,
-                             print_every=print_every, debug_mode=False, lr_decay_factor=lr_decay_factor,
-                             max_grad_norm=max_grad_norm, normalize_grads=normalize_grads)[:3]
+                             print_every=print_every, debug_mode=False, mean_loss=True,
+                             lr_decay_factor=lr_decay_factor, max_grad_norm=max_grad_norm, 
+                             normalize_grads=normalize_grads)[:3]
 
         except ValueError:
             print("Exiting early on iteration {}".format(jt))
@@ -425,6 +459,12 @@ def train_semiamortized(model, theta, y, y_idx, K, num_samples_prior,
 
         if print_every > 0 and jt%print_every == 0 and jt < infer_iters:
             pbar.write('Iterative refinement {} loss: {}'.format(jt, loss))
+#             out = {'q_x': q_x,
+#                    'q_x_init': q_x_init,
+#                    'losses': loss_hist,
+#                    'seq_losses': seq_losses}
+#             out_file = f'{save_dir}/checkpoint_LC_{jt}.pt'
+#             torch.save(out, out_file, pickle_module=dill)
         
         if jt < infer_iters:
             # Backward and step
@@ -442,20 +482,12 @@ def train_semiamortized(model, theta, y, y_idx, K, num_samples_prior,
     out = {'q_x': q_x,
            'q_x_init': q_x_init,
            'losses': loss_hist,
-           'seq_losses': seq_losses}
+           'seq_losses': seq_losses,
+           'optim': optimizer.state_dict()}
 
     # Save output
     grad_type = 'nat' if nat_grad else 'reg'
     optim_param_name = 'info' #'mu' if optimize_mu else 'info'
-
-    if test_name is not None:
-        save_dir = './results/sim/{}'.format(test_name)
-    else:
-        save_dir = (f'./results/sim/{model.__class__.__name__}'
-                    f'-{model.diffusion_type}/')
-
-    if not os.path.exists(save_dir):
-        os.makedirs(save_dir)
 
     if run_name is not None:
         out_file = f'{save_dir}/out_{run_name}.pt'

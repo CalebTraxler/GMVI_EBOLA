@@ -221,7 +221,7 @@ def infer(*args, **kwargs):
 # Full optimization manual (works for semi-amortized unrolled gradient)
 def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx, max_grad_norm=None,
                     nat_grad=False, optimize_natparams=True, optimize_mu=False, seed=None, train_mode=True, 
-                    num_samples_prior=500, print_every=False, debug_mode=False, skip_encode=False, 
+                    num_samples_prior=500, print_every=False, debug_mode=False, mean_loss=False, skip_encode=False, 
                     lr_decay_factor=1., normalize_grads=False, copy_init=True):
     if not skip_encode:
         prior_features, obs_features = get_encoder_input(model, theta, y, num_samples=num_samples_prior)
@@ -265,8 +265,12 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
             print("Exiting early on iteration {}".format(jt))
             return loss, loss_hist, seq_losses, q_x_init
 
-        loss_hist.append(loss.item())
-        seq_losses.append(seq_loss)
+        if mean_loss:
+            loss_hist.append(loss)
+        else:
+            loss_hist.append(loss.item())
+
+        seq_losses.append(seq_loss.detach())
 
         if print_every > 0 and jt%print_every == 0 and jt < infer_iters and not train_mode:
             pbar.write('Iterative refinement {} loss: {}'.format(jt, loss))
@@ -293,14 +297,19 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
         
         if not train_mode:
             pbar.update(1)
-            
+
+    if mean_loss:
+        loss_hist = torch.stack(loss_hist)
+        loss = loss_hist.mean()
+        loss_hist = loss_hist.detach()
+
     return loss, loss_hist, seq_losses, q_x_init
 
 # Full optimization using Torch optimizer (potentially doesn't work for semi-amortized unrolled gradient)
 def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx, max_grad_norm=None,
                       nat_grad=False, optimize_natparams=True, optimize_mu=False, seed=None, 
                       train_mode=True, num_samples_prior=500, print_every=False, lr_decay_factor=1.,
-                      debug_mode=False, skip_encode=False):
+                      debug_mode=False, mean_loss=False, skip_encode=False):
     if not skip_encode:
         prior_features, obs_features = get_encoder_input(model, theta, y, num_samples=num_samples_prior)
         # prior_features: (mu_x, cov_pair_x)
@@ -346,8 +355,11 @@ def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, 
             print(e)
             return loss, loss_hist, seq_losses, q_x_init
 
-        loss_hist.append(loss.item())
-        seq_losses.append(seq_loss)
+        if mean_loss:
+            loss_hist.append(loss)
+        else:
+            loss_hist.append(loss.item())
+        seq_losses.append(seq_loss.detach())
 
         if print_every > 0 and jt%print_every == 0 and jt < infer_iters:
             pbar.write('Iterative refinement {} loss: {}'.format(jt, loss))
@@ -371,7 +383,12 @@ def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, 
             optimizer.step()
             
         pbar.update(1)
-            
+
+    if mean_loss:
+        loss_hist = torch.stack(loss_hist)
+        loss = loss_hist.mean()
+        loss_hist = loss_hist.detach()
+
     return loss, loss_hist, seq_losses, q_x_init
 
 def calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None, min_x=None, max_x=None):

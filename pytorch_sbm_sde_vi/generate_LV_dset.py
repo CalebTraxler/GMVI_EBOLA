@@ -13,7 +13,7 @@ model = LotkaVolterra(T, dt, fix_obs_scale=fix_obs_scale, min_val=c)
 
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
 seed = 47
-batch_size = 4096
+batch_size = 8192
 
 # load p(theta) and p(x0)
 load_dir = 'data/lv/dt0-2'
@@ -38,7 +38,11 @@ theta, x, y, y_idx = model.sample(batch_size, theta=None, obs_rate=20., reject_f
 torch.save((theta, x, y, y_idx), '{}/y_dict_train.pt'.format(load_dir))
 
 print("Generating Test set")
+test_batch_size = 16
 torch.manual_seed(seed * 101)
 np.random.seed(seed * 101)
-theta, x, y, y_idx = model.sample(batch_size, theta=None, obs_rate=20., reject_fn = lambda x: x.min() < 5.)
-torch.save((theta, x, y, y_idx), '{}/y_dict_test.pt'.format(load_dir))
+theta = model.sample(test_batch_size, theta=None, obs_rate=20., reject_fn = lambda x: x.min() < 5.)[0]
+test_theta = theta.repeat_interleave(32, dim=0)
+x, y, y_idx = model.sample(test_theta.shape[0], theta=test_theta, obs_rate=20., reject_fn = lambda x: x.min() < 5.)
+
+torch.save((test_theta, x, y, y_idx), '{}/y_dict_test.pt'.format(load_dir))

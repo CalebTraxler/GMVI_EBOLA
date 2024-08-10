@@ -151,6 +151,8 @@ class Model(nn.Module):
         while num_samples > 0:
             if init_theta is None:
                 theta = self.p_theta.sample((num_samples, )).to(self.device)
+            else:
+                theta = init_theta[rejected]
 
             # Generate latent states
             x = torch.zeros_like(all_x[rejected])
