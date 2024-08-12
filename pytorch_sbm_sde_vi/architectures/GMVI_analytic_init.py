@@ -232,3 +232,124 @@ def train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
     print('Output saved to', out_file)
 
     return out
+
+
+def infer_theta(model, y, y_idx, num_samples_prior, num_samples, infer_iters, 
+                infer_lr, print_every, inner_infer_iters, inner_infer_lr, 
+                automatic=False, learn_lr=False, nat_grad=True, optimize_natparams=True, 
+                optimize_mu=False, normalize_grads=False, lr_decay_factor=1.,
+                max_grad_norm=None, init_file=None, test_name=None, run_name=None):
+    T, state_dim, obs_dim, dt = model.N, model.state_dim, model.obs_dim, model.dt
+
+    # initialize q_theta to p_theta, which we assume is in natgrad form
+    if type(model.p_theta.base_dist) is torch.distributions.multivariate_normal.MultivariateNormal:
+        prec_transform = SoftplusInvTransform()
+        mu = model.p_theta.base_dist.loc
+        prec = 1/model.p_theta.base_dist.covariance_matrix.diag()
+        q_theta = (mu * prec, prec_transform(prec))
+        p_theta_base = D.normal.Normal(loc=mu, scale=model.p_theta.base_dist.covariance_matrix.diag().sqrt())
+    else:
+        raise NotImplementedError
+
+    GaussMarkovCholeskyAnalytic = create_GaussMarkovCholeskyAnalytic(optimize_natparams)
+    q_x = GaussMarkovCholeskyAnalytic(T, state_dim, transform=model.transform, 
+                                      optimize_natparams=optimize_natparams, optimize_mu=optimize_mu)
+
+    if test_name is not None:
+        save_dir = './results/sim/{}'.format(test_name)
+    else:
+        save_dir = (f'./results/sim/{model.__class__.__name__}'
+                    f'-{model.diffusion_type}/')
+    if not os.path.exists(save_dir):
+        os.makedirs(save_dir)
+
+    loss = np.inf
+    loss_hist = []
+    seq_losses = []
+    
+    # Fully-optimized inference loop
+    batch_size = y.shape[0]
+    pbar = tqdm(total=infer_iters + 1, file=sys.stdout)
+
+    for jt in range(infer_iters + 1):
+        # for natural gradient optimization of theta, compute expected statistics
+        q_theta_var = 1/prec_transform.inv(q_theta[1])
+        q_theta_frst = (q_theta[0] * q_theta_var).requires_grad_()
+        q_theta_scnd = (q_theta_var + q_theta_frst.detach()**2).requires_grad_()
+
+        # sample theta
+        q_theta_sd = (q_theta_scnd - q_theta_frst**2).sqrt()
+        q_theta_base = D.normal.Normal(loc=q_theta_frst, scale=q_theta_sd)
+        theta = D.transformed_distribution.TransformedDistribution(q_theta_base, 
+                                                                   model.p_theta.transforms).rsample(y.shape[:1])
+        try:
+            if automatic:
+                _ = infer_torch_optim(inner_infer_lr, inner_infer_iters, num_samples, 
+                                         q_x, model, theta.detach(), y, y_idx, nat_grad=nat_grad,
+                                         optimize_mu=False, seed=None, train_mode=False, no_pbar=True, skip_encode=False, 
+                                         copy_init=False, print_every=print_every, debug_mode=False, mean_loss=True,
+                                         lr_decay_factor=lr_decay_factor, max_grad_norm=max_grad_norm)[:3]
+            else:
+                _ = infer(inner_infer_lr, inner_infer_iters, num_samples,
+                             q_x, model, theta.detach(), y, y_idx, nat_grad=nat_grad, optimize_mu=False,
+                             seed=None, train_mode=False, no_pbar=True, skip_encode=False, copy_init=False,
+                             print_every=print_every, debug_mode=False, learn_lr=learn_lr,
+                             mean_loss=True, lr_decay_factor=lr_decay_factor, 
+                             max_grad_norm=max_grad_norm, normalize_grads=normalize_grads)[:3]
+
+        except ValueError:
+            print("Exiting early on iteration {}".format(jt))
+            break
+
+        loss, _, _, seq_loss = calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None)
+        theta_kl_loss = D.kl.kl_divergence(q_theta_base, p_theta_base).sum()/y.shape[0]
+        loss = loss + theta_kl_loss
+        loss_hist.append(loss.item())
+        seq_losses.append(seq_loss[-1])
+
+        if print_every > 0 and jt%print_every == 0 and jt < infer_iters:
+            pbar.write('Iterative refinement {} loss: {}'.format(jt, loss))
+        
+        if jt < infer_iters:
+            gs = torch.autograd.grad(loss, (q_theta_frst, q_theta_scnd))
+            new_eta = (q_theta[0] - infer_lr * gs[0]).detach().requires_grad_()
+            with fwAD.dual_level():
+                dual_neghalf_prec = fwAD.make_dual(-1/2 * prec_transform.inv(q_theta[1]), gs[1])
+                dual_prec_param = prec_transform(-2 * dual_neghalf_prec)
+                prec_param_grad = fwAD.unpack_dual(dual_prec_param).tangent
+
+            new_prec = (q_theta[1] - infer_lr * prec_param_grad).detach().requires_grad_()
+            q_theta = (new_eta, new_prec)
+
+        if jt == 0:
+            q_x.info = q_x.info.detach().requires_grad_()
+            q_x.chol_diag = q_x.chol_diag.detach().requires_grad_()
+            q_x.chol_off = q_x.chol_off.detach().requires_grad_()
+            q_x_init = copy.deepcopy(q_x)
+
+        pbar.update(1)
+
+    print('Inference successful - final loss:', loss.item())
+    # allows for deepcopying
+    q_x.info = q_x.info.detach().requires_grad_()
+    q_x.chol_diag = q_x.chol_diag.detach().requires_grad_()
+    q_x.chol_off = q_x.chol_off.detach().requires_grad_()
+
+    out = {'q_x': q_x,
+           'q_x_init': q_x_init,
+           'losses': loss_hist,
+           'seq_losses': seq_losses,
+           'q_theta': q_theta}
+
+    # Save output
+    grad_type = 'nat' if nat_grad else 'reg'
+    optim_param_name = 'info' #'mu' if optimize_mu else 'info'
+
+    if run_name is not None:
+        out_file = f'{save_dir}/out_{run_name}.pt'
+    else:
+        out_file = f'{save_dir}/{grad_type}grad_analytical_init_{optim_param_name}.pt'
+    torch.save(out, out_file, pickle_module=dill)
+    print('Output saved to', out_file)
+
+    return out

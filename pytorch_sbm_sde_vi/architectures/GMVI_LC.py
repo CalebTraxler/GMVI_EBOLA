@@ -3,6 +3,7 @@ from torch import distributions as D
 from torch.distributions import constraints
 from torch import nn
 from torch.autograd import forward_ad as fwAD
+from torch.utils.data import TensorDataset, DataLoader
 import numpy as np
 from modules import *
 from transform import *
@@ -21,6 +22,8 @@ class GaussMarkovCholeskyLC(GaussMarkovNatParam):
         self.dist = D.normal.Normal
         self.T, self.K, self.state_dim = T, K, state_dim
         #print(net_arch, net_init)
+
+        self.beta = nn.Parameter(torch.zeros(4))
 
         # Encode model parameters theta
         if 'net_prior' in net_init.keys():
@@ -239,8 +242,15 @@ def initialize_network(model, theta, num_samples, K):
 
 def train_amortized(model, theta, y, y_idx, K, num_samples_prior, 
                     num_samples, infer_iters, infer_lr, print_every, 
-                    learn_clusters=False, init_file=None, 
+                    learn_clusters=False, init_file=None, data_file=None,
                     test_name=None, run_name=None):
+
+    if data_file is not None:
+        dataset = TensorDataset(*torch.load(data_file))
+        dataloader = DataLoader(dataset, batch_size=128, shuffle=True)
+        theta, _, y, y_idx = next(iter(dataloader))
+        iterator = iter(dataloader)
+        batches_left = len(iterator)
 
     prior_features, obs_features = get_encoder_input(model, theta, y,
                                                      num_samples=num_samples_prior)
@@ -257,7 +267,7 @@ def train_amortized(model, theta, y, y_idx, K, num_samples_prior,
     q_x.learn_clusters = learn_clusters
 
     q_x_init = copy.deepcopy(q_x)
-#     q_x_init.encode(obs_features, y_idx, theta=prior_features)
+    q_x_init.encode(obs_features, y_idx, theta=prior_features)
 
     optimizer = optim.Adam(q_x.parameters(), lr=infer_lr)
     if optim_state is not None:
@@ -274,6 +284,16 @@ def train_amortized(model, theta, y, y_idx, K, num_samples_prior,
         optimizer.zero_grad()
 
         try:
+            if data_file is not None:
+                if batches_left == 0:
+                    iterator = iter(dataloader)
+                    batches_left = len(iterator)
+
+                theta, _, y, y_idx = next(iterator)
+                batches_left = batches_left - 1
+                prior_features, obs_features = get_encoder_input(model, theta, y,
+                                                                 num_samples=num_samples_prior)
+
             q_x.encode(obs_features, y_idx, theta=prior_features)
             loss, nat_params, mean_params, seq_loss = calc_elbo(num_samples, q_x, model, 
                                                                 theta, y, y_idx, seed=None)
@@ -329,14 +349,19 @@ def train_amortized(model, theta, y, y_idx, K, num_samples_prior,
     return out
 
 def train_refine(q_x, device, model, infer_lr, infer_iters, y_dict, num_samples,
-                   seed=0, print_every=10, nat_grad=False, optimize_natparams=True, 
+                   seed=0, print_every=10, nat_grad=True, optimize_natparams=True, 
                    optimize_mu=False, num_samples_prior=500, debug_mode=False, lr_decay_factor=1.,
                    max_grad_norm=None, init_file=None, automatic=False, normalize_grads=False,
-                   train_mode=False, test_name=None, run_name=None): 
+                   copy_init=True, train_mode=False, test_name=None, run_name=None): 
     torch.manual_seed(seed)
     print('seed', seed)
     print('device', device)
     sys.stdout.flush()
+
+    if copy_init:
+        q_x.info = q_x.info.detach().requires_grad_()
+        q_x.chol_diag = q_x.chol_diag.detach().requires_grad_()
+        q_x.chol_off = q_x.chol_off.detach().requires_grad_()
 
     theta, y, y_idx = y_dict['theta'], y_dict['y'], y_dict['y_idx']
     if automatic:
@@ -345,14 +370,14 @@ def train_refine(q_x, device, model, infer_lr, infer_iters, y_dict, num_samples,
                   nat_grad=nat_grad, optimize_mu=optimize_mu,
                   seed=None, train_mode=train_mode, num_samples_prior=num_samples_prior,
                   print_every=print_every, debug_mode=debug_mode, lr_decay_factor=lr_decay_factor,
-                  skip_encode=True, max_grad_norm=max_grad_norm)
+                  copy_init=copy_init, skip_encode=True, max_grad_norm=max_grad_norm)
     else:
         loss, loss_hist, seq_losses, q_x_init = \
             infer(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx,
                   nat_grad=nat_grad, optimize_mu=optimize_mu,
                   seed=None, train_mode=train_mode, num_samples_prior=num_samples_prior,
                   print_every=print_every, debug_mode=debug_mode, 
-                  skip_encode=True, max_grad_norm=max_grad_norm, 
+                  copy_init=copy_init, skip_encode=True, max_grad_norm=max_grad_norm, 
                   lr_decay_factor=lr_decay_factor, normalize_grads=normalize_grads)
     if loss is not None:
         print('Inference successful - final loss:', loss.item())
@@ -393,7 +418,7 @@ def train_refine(q_x, device, model, infer_lr, infer_iters, y_dict, num_samples,
 
 def train_semiamortized(model, theta, y, y_idx, K, num_samples_prior, 
                         num_samples, infer_iters, infer_lr, print_every,
-                        inner_infer_iters, inner_infer_lr, automatic=False,
+                        inner_infer_iters, inner_infer_lr, automatic=False, learn_lr=False,
                         nat_grad=False, normalize_grads=False, lr_decay_factor=1., 
                         max_grad_norm=None, init_file=None, test_name=None, run_name=None):
 
@@ -417,8 +442,7 @@ def train_semiamortized(model, theta, y, y_idx, K, num_samples_prior,
     if not os.path.exists(save_dir):
         os.makedirs(save_dir)
 
-    q_x_init = copy.deepcopy(q_x)
-    q_x_init.encode(obs_features, y_idx, theta=prior_features)
+    q_x_init = None
 
     optimizer = optim.Adam(q_x.parameters(), lr=infer_lr)
     if optim_state is not None:
@@ -446,9 +470,9 @@ def train_semiamortized(model, theta, y, y_idx, K, num_samples_prior,
                 loss, _, seq_loss = infer(inner_infer_lr, inner_infer_iters, num_samples,
                              q_x, model, theta, y, y_idx, nat_grad=nat_grad, optimize_mu=False,
                              seed=None, train_mode=True, skip_encode=True, copy_init=False,
-                             print_every=print_every, debug_mode=False, mean_loss=True,
-                             lr_decay_factor=lr_decay_factor, max_grad_norm=max_grad_norm, 
-                             normalize_grads=normalize_grads)[:3]
+                             print_every=print_every, debug_mode=False, learn_lr=learn_lr,
+                             mean_loss=True, lr_decay_factor=lr_decay_factor, 
+                             max_grad_norm=max_grad_norm, normalize_grads=normalize_grads)[:3]
 
         except ValueError:
             print("Exiting early on iteration {}".format(jt))
@@ -470,6 +494,12 @@ def train_semiamortized(model, theta, y, y_idx, K, num_samples_prior,
             # Backward and step
             loss.backward()
             optimizer.step()
+
+        if jt == 0:
+            q_x.info = q_x.info.detach().requires_grad_()
+            q_x.chol_diag = q_x.chol_diag.detach().requires_grad_()
+            q_x.chol_off = q_x.chol_off.detach().requires_grad_()
+            q_x_init = copy.deepcopy(q_x)
 
         pbar.update(1)
 

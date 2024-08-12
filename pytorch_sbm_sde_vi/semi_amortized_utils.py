@@ -220,9 +220,12 @@ def infer(*args, **kwargs):
 
 # Full optimization manual (works for semi-amortized unrolled gradient)
 def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx, max_grad_norm=None,
-                    nat_grad=False, optimize_natparams=True, optimize_mu=False, seed=None, train_mode=True, 
-                    num_samples_prior=500, print_every=False, debug_mode=False, mean_loss=False, skip_encode=False, 
-                    lr_decay_factor=1., normalize_grads=False, copy_init=True):
+                    nat_grad=False, optimize_natparams=True, optimize_mu=False, seed=None, train_mode=False, 
+                    num_samples_prior=500, print_every=False, debug_mode=False, learn_lr=False, mean_loss=False,
+                    no_pbar=False, skip_encode=False, lr_decay_factor=1., normalize_grads=False, copy_init=True):
+    if train_mode:
+        no_pbar = True
+
     if not skip_encode:
         prior_features, obs_features = get_encoder_input(model, theta, y, num_samples=num_samples_prior)
         # prior_features: (mu_x, cov_pair_x)
@@ -246,16 +249,24 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
     
     # Fully-optimized inference loop
     batch_size = y.shape[0]
-    if not train_mode:
+    if not no_pbar:
         pbar = tqdm(total=infer_iters + 1, file=sys.stdout)
+
     starting_lr = infer_lr
     ending_lr = infer_lr * lr_decay_factor
+    if learn_lr:
+        starting_lr = starting_lr * q_x.beta[0].exp()
+        ending_lr = ending_lr * q_x.beta[0].exp() * q_x.beta[1].exp()
 
     if normalize_grads:
         m = (0., 0., 0.)
         v = 0.
-        beta_m = 0.2
-        beta_v = 0.2
+        if learn_lr:
+            beta_m = q_x.beta[2].exp() * 0.2
+            beta_v = q_x.beta[3].exp() * 0.2
+        else:
+            beta_m = 0.2
+            beta_v = 0.2
 
     for jt in range(infer_iters + 1):
 
@@ -272,7 +283,7 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
 
         seq_losses.append(seq_loss.detach())
 
-        if print_every > 0 and jt%print_every == 0 and jt < infer_iters and not train_mode:
+        if print_every > 0 and jt%print_every == 0 and jt < infer_iters and not no_pbar:
             pbar.write('Iterative refinement {} loss: {}'.format(jt, loss))
         
         if jt < infer_iters:
@@ -295,7 +306,7 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
             infer_lr = starting_lr * (1-jt/infer_iters) + ending_lr * (jt/infer_iters)
             q_x.step(infer_lr, g, train_mode)
         
-        if not train_mode:
+        if not no_pbar:
             pbar.update(1)
 
     if mean_loss:
@@ -308,8 +319,8 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
 # Full optimization using Torch optimizer (potentially doesn't work for semi-amortized unrolled gradient)
 def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx, max_grad_norm=None,
                       nat_grad=False, optimize_natparams=True, optimize_mu=False, seed=None, 
-                      train_mode=True, num_samples_prior=500, print_every=False, lr_decay_factor=1.,
-                      debug_mode=False, mean_loss=False, skip_encode=False):
+                      train_mode=False, num_samples_prior=500, print_every=False, lr_decay_factor=1.,
+                      debug_mode=False, mean_loss=False, skip_encode=False, copy_init=True):
     if not skip_encode:
         prior_features, obs_features = get_encoder_input(model, theta, y, num_samples=num_samples_prior)
         # prior_features: (mu_x, cov_pair_x)
@@ -319,7 +330,11 @@ def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, 
         print('Skipped encode')
 
     # Save initial state of q(x)
-    q_x_init = copy.deepcopy(q_x)
+    if copy_init:
+        q_x_init = copy.deepcopy(q_x)
+    else:
+        q_x_init = None
+
     if not optimize_mu:
         q_x.info = nn.Parameter(q_x.info)
     else:
