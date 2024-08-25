@@ -128,6 +128,7 @@ class GaussMarkovCholeskyLC(GaussMarkovNatParam):
         else:
             loc_prior_out = self.loc_prior
         batched_block_trid_matmul = torch.vmap(block_trid_matmul)
+        self.loc_prior_out = loc_prior_out.detach()
         eta_prior = batched_block_trid_matmul(lambda_diag_prior, lambda_off_prior,  loc_prior_out) # (T, D)
         
         # Obs contribution: Lambda_y mu_y
@@ -165,6 +166,8 @@ class GaussMarkovCholeskyLC(GaussMarkovNatParam):
 
         # Reset precision (inv(covariance)) parameters
         lambda_diag_post, lambda_off_post, lambda_tmp = self.encode_lambda(h_theta, h_y, obs_idx)
+        self.lambda_diag_post, self.lambda_off_post = lambda_diag_post.detach(), lambda_off_post.detach()
+
         self.chol_diag, self.chol_off = self.nat_to_unc(lambda_diag_post, lambda_off_post)
         self.chol_diag.retain_grad()     # (batch_size, T, D, D)
         self.chol_off.retain_grad()      # (batch_size, T - 1, D, D)
