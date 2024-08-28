@@ -255,8 +255,8 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
     starting_lr = infer_lr
     ending_lr = infer_lr * lr_decay_factor
     if learn_lr:
-        starting_lr = starting_lr * q_x.beta[0].exp()
-        ending_lr = ending_lr * q_x.beta[0].exp() * q_x.beta[1].exp()
+        starting_lr = starting_lr #* q_x.beta[0].exp()
+        ending_lr = ending_lr #* q_x.beta[0].exp() * q_x.beta[1].exp()
 
     if normalize_grads:
         m = (0., 0., 0.)

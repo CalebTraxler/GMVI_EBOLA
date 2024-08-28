@@ -24,6 +24,8 @@ class Dense(nn.Module):
             self.activation = nn.ReLU()
         elif activation == 'elu':
             self.activation = nn.ELU()
+        elif activation == 'gelu':
+            self.activation = nn.GELU()
         elif activation == 'softplus':
             self.activation = nn.Softplus()
         elif activation == 'softmax':
@@ -171,6 +173,58 @@ class MultiLayerPerceptron(nn.Module):
                     x = layer(x)
                 else:
                     x = x + layer(x)
+            else:
+                raise NotImplementedError
+
+        return x
+
+class PositionalEncoding(nn.Module):
+
+    def __init__(self, d_model: int, max_len: int = 5000):
+        super().__init__()
+        position = torch.arange(max_len).unsqueeze(1)
+        div_term = torch.exp(torch.arange(0, d_model, 2) * (-np.log(10000.0) / d_model))
+        pe = torch.zeros(max_len, 1, d_model)
+        pe[:, 0, 0::2] = torch.sin(position * div_term)
+        pe[:, 0, 1::2] = torch.cos(position * div_term)
+        self.register_buffer('pe', pe)
+
+    def forward(self, x):
+        """
+        Arguments:
+            x: Tensor, shape ``[seq_len, batch_size, embedding_dim]``
+        """
+        return x + self.pe[:x.size(0)]
+
+class MultiLayerAttention(nn.Module):
+    def __init__(self, n_layers, n_in, n_units, connection_type='sequential', activation='elu',
+                 batch_norm=False, layer_norm=False, weight_norm=False, dropout=False, weight_init=nn.init.uniform_, bias_init=nn.init.uniform_):
+        super().__init__()
+        self.layers = nn.ModuleList([])
+        self.connection_type = connection_type
+
+        # first layer
+        layer = Dense(n_in, n_units, activation=activation, batch_norm=batch_norm, layer_norm=layer_norm, weight_norm=weight_norm, dropout=dropout, weight_init=weight_init, bias_init=bias_init)
+        self.layers.append(layer)
+        n_in = n_units
+
+        self.pe = PositionalEncoding(n_units)
+
+        for i in range(1,n_layers):
+            layer = torch.nn.TransformerEncoderLayer(n_units, 4, activation=activation, batch_first=True)
+            self.layers.append(layer)
+            n_in = n_units
+
+    def forward(self, x):
+        for i, layer in enumerate(self.layers):
+            if self.connection_type == 'sequential':
+                x = layer(x)
+            elif self.connection_type == 'residual':
+                if i == 0:
+                    x = layer(x)
+                    x = self.pe(x)
+                else:
+                    x = layer(x)
             else:
                 raise NotImplementedError
 

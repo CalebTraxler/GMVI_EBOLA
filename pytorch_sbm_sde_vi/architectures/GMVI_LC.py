@@ -45,12 +45,13 @@ class GaussMarkovCholeskyLC(GaussMarkovNatParam):
             net_init['chol_diag_prior_vals'].shape == (self.K, self.state_dim, self.state_dim)
             self.chol_diag_prior_vals = nn.Parameter(net_init['chol_diag_prior_vals'])
             self.learn_clusters=False
+            self.learn_covs=False
         else:
             raise NotImplementedError
 
         if 'chol_off_prior_vals' in net_init.keys():
-            assert net_init['chol_off_prior_vals'].shape == (self.state_dim, self.state_dim)
             self.chol_off_prior_vals = nn.Parameter(net_init['chol_off_prior_vals'])
+            self.chol_off_transform = LogitTransform(lower=-0.5, upper=0.5)
         else:
             raise NotImplementedError
 
@@ -96,14 +97,27 @@ class GaussMarkovCholeskyLC(GaussMarkovNatParam):
         lambda_prior_probs = torch.softmax(self.chol_diag_prior_net(h_theta),-1) # (batch_size, T, K)
         lambda_diag_prior_vals, _ = self.unc_to_nat(chol_diag_prior_vals, None, unc_diag=True)
         self.lambda_prior_probs = lambda_prior_probs.detach()
-        chol_diag_prior_vals = torch.linalg.cholesky(self.weighted_sum(lambda_prior_probs, lambda_diag_prior_vals))     # (B, T, D, D)
-        chol_off_prior_vals = self.chol_off_prior_vals * torch.ones(batch_size, lambda_prior_probs.shape[-2]-1, 1, 1, device=self.device)   # (B, T, D, D) 
-        lambda_diag_prior, lambda_off_prior = self.unc_to_nat(chol_diag_prior_vals, chol_off_prior_vals, unc_diag=False)
+        lambda_diag_prior = self.weighted_sum(lambda_prior_probs, lambda_diag_prior_vals)
+        chol_diag_prior_vals = torch.linalg.cholesky(lambda_diag_prior)     # (B, T, D, D)
+        if self.chol_off_prior_vals.ndim == 2:
+            chol_off_prior_vals = self.chol_off_prior_vals * torch.ones(batch_size, lambda_prior_probs.shape[-2]-1, 1, 1, device=self.device)   # (B, T, D, D) 
+            lambda_diag_prior, lambda_off_prior = self.unc_to_nat(chol_diag_prior_vals, chol_off_prior_vals, unc_diag=False)
+        else:
+            if self.learn_covs:
+                C = self.chol_off_prior_vals
+            else:
+                with torch.no_grad():
+                    C = self.chol_off_prior_vals
+            chol_off_prior_vals = self.chol_off_transform.inv(C).diag_embed() * torch.ones(batch_size, lambda_prior_probs.shape[-2]-1, 1, 1, device=self.device)
+            lambda_off_prior = chol_diag_prior_vals[:,1:].matmul(chol_off_prior_vals).matmul(chol_diag_prior_vals[:,:-1].mT)
+
         self.lambda_diag_prior, self.lambda_off_prior = lambda_diag_prior.detach(), lambda_off_prior.detach()
         # Obs contribution: Cholesky_inv(diag_y)
         chol_diag_obs_out = self.chol_diag_obs(h_y).reshape(batch_size, -1, self.state_dim, self.state_dim).tril() # (batch_size, num_obs, state_dim, state_dim)
-        lambda_diag_obs, _ = self.unc_to_nat(chol_diag_obs_out) # (batch_size, num_obs, state_dim, state_dim)
-
+        lambda_diag_obs = self.unc_to_nat(chol_diag_obs_out)[0] # (batch_size, num_obs, state_dim, state_dim)
+        self.lambda_diag_obs = lambda_diag_obs.detach()
+        self.chol_diag_obs_out = chol_diag_obs_out.detach()
+        
         # Lambda = Cholesky_inv(diag_x, off_x) + Cholesky_inv(diag_y)
         lambda_diag_post = lambda_diag_prior
         lambda_off_post = lambda_off_prior
@@ -209,15 +223,16 @@ def get_cov_clusters(model, theta, num_samples, K):
     return torch.tensor(centroids.reshape(K, model.state_dim, model.state_dim)).to(theta.device), chol_off.mean(0).mean(0)
 
 
-def initialize_network(model, theta, num_samples, K):
+def initialize_network(model, theta, num_samples, K, old_param=False):
     centroids, off = get_cov_clusters(model, theta, num_samples, K) # 1000, 16
+    centroids = torch.linalg.cholesky(centroids) 
     centroids = LowerCholeskyTransform(SoftplusTransform()).inv(centroids)
 
-    net_prior_arch = {'n_layers': 3,
+    net_prior_arch = {'n_layers': 3, #3,
                       'n_in': model.state_dim + model.state_dim**2, #(y_t, )
-                      'n_units': 128,
+                      'n_units': 128, #128,
                       'connection_type': 'residual',
-                      'activation': 'relu',
+                      'activation': 'gelu',
                       'batch_norm': False,
                       'layer_norm': True,
                       'weight_norm': False,
@@ -227,7 +242,7 @@ def initialize_network(model, theta, num_samples, K):
                     'n_in': 2 * model.state_dim,
                     'n_units': 128,
                     'connection_type': 'residual',
-                    'activation': 'relu',
+                    'activation': 'gelu',
                     'batch_norm': False,
                     'layer_norm': True,
                     'weight_norm': False,
@@ -236,8 +251,13 @@ def initialize_network(model, theta, num_samples, K):
     net_arch = {'net_prior': net_prior_arch,
                 'net_obs': net_obs_arch}
 
+    if old_param:
+        chol_off_prior_vals = off/2
+    else:
+#         chol_off_prior_vals = torch.tensor([-2., -2., -2.])
+        chol_off_prior_vals = torch.tensor([-10., -10.])
     net_init = {'chol_diag_prior_vals': centroids,
-                'chol_off_prior_vals': off/2} # arbitrarily reduce the amount of correlation to prevent "not PSD"
+                'chol_off_prior_vals': chol_off_prior_vals} # arbitrarily reduce the amount of correlation to prevent "not PSD"
     
     return GaussMarkovCholeskyLC(model.N, model.state_dim, 
                                  K=K, transform=model.transform, 
@@ -245,8 +265,8 @@ def initialize_network(model, theta, num_samples, K):
 
 def train_amortized(model, theta, y, y_idx, K, num_samples_prior, 
                     num_samples, infer_iters, infer_lr, print_every, 
-                    learn_clusters=False, init_file=None, data_file=None,
-                    test_name=None, run_name=None):
+                    learn_clusters=False, learn_covs=False, init_file=None,
+                    old_param=False, data_file=None, test_name=None, run_name=None):
 
     if data_file is not None:
         dataset = TensorDataset(*torch.load(data_file))
@@ -258,7 +278,7 @@ def train_amortized(model, theta, y, y_idx, K, num_samples_prior,
     prior_features, obs_features = get_encoder_input(model, theta, y,
                                                      num_samples=num_samples_prior)
     if init_file is None:
-        q_x = initialize_network(model, theta, num_samples_prior, K)
+        q_x = initialize_network(model, theta, num_samples_prior, K, old_param=old_param)
         optim_state = None
     else:
         loaded = torch.load(init_file)
@@ -268,6 +288,7 @@ def train_amortized(model, theta, y, y_idx, K, num_samples_prior,
             q_x.chol_diag_prior_vals = torch.nn.Parameter(q_x.chol_diag_prior_vals)
 
     q_x.learn_clusters = learn_clusters
+    q_x.learn_covs = learn_covs
 
     q_x_init = copy.deepcopy(q_x)
     q_x_init.encode(obs_features, y_idx, theta=prior_features)
@@ -296,7 +317,9 @@ def train_amortized(model, theta, y, y_idx, K, num_samples_prior,
                 batches_left = batches_left - 1
                 prior_features, obs_features = get_encoder_input(model, theta, y,
                                                                  num_samples=num_samples_prior)
-
+            else:
+                prior_features, obs_features = get_encoder_input(model, theta, y,
+                                                                 num_samples=num_samples_prior)
             q_x.encode(obs_features, y_idx, theta=prior_features)
             loss, nat_params, mean_params, seq_loss = calc_elbo(num_samples, q_x, model, 
                                                                 theta, y, y_idx, seed=None)
@@ -305,11 +328,11 @@ def train_amortized(model, theta, y, y_idx, K, num_samples_prior,
             break
 
         loss_hist.append(loss.item())
-        seq_losses.append(seq_loss)
+        seq_losses.append(seq_loss.detach())
 
         if print_every > 0 and jt%print_every == 0 and jt < infer_iters:
             pbar.write('Iterative refinement {} loss: {}'.format(jt, loss))
-        
+
         if jt < infer_iters:
             # Backward and step
             loss.backward()
@@ -482,7 +505,7 @@ def train_semiamortized(model, theta, y, y_idx, K, num_samples_prior,
             break
 
         loss_hist.append(loss.item())
-        seq_losses.append(seq_loss[-1])
+        seq_losses.append(seq_loss[-1].detach())
 
         if print_every > 0 and jt%print_every == 0 and jt < infer_iters:
             pbar.write('Iterative refinement {} loss: {}'.format(jt, loss))
