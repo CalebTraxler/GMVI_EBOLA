@@ -219,7 +219,7 @@ def infer(*args, **kwargs):
     return infer_man_optim(*args, **kwargs)
 
 # Full optimization manual (works for semi-amortized unrolled gradient)
-def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx, max_grad_norm=None,
+def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx, max_grad_norm=None, dks=False,
                     nat_grad=False, optimize_natparams=True, optimize_mu=False, seed=None, train_mode=False, 
                     num_samples_prior=500, print_every=False, debug_mode=False, learn_lr=False, mean_loss=False,
                     no_pbar=False, skip_encode=False, lr_decay_factor=1., normalize_grads=False, copy_init=True):
@@ -271,7 +271,10 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
     for jt in range(infer_iters + 1):
 
         try:
-            loss, nat_params, mean_params, seq_loss = calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None)
+            if dks:
+                loss, nat_params, mean_params, seq_loss = calc_elbo_dks(num_samples, q_x, model, y, seed=None)
+            else:
+                loss, nat_params, mean_params, seq_loss = calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None)
         except ValueError:
             print("Exiting early on iteration {}".format(jt))
             return loss, loss_hist, seq_losses, q_x_init
@@ -440,6 +443,28 @@ def calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None, min_x=None, m
     seq_loss = - log_p_x.mean(0) - log_p_y.mean(0) - log_abs_det_jac_x.mean(0) - entropy_x
     #print(log_p_x.mean(), log_p_y.mean(), log_abs_det_jac_x.mean(), entropy_x.mean())
 
+    return loss, nat_params, mean_params, seq_loss
+
+def calc_elbo_dks(num_samples, q_x, model, y, seed=None):
+    if seed is not None:
+        torch.manual_seed(seed)
+    batch_size = y.shape[0]
+    dt, T = model.dt, model.N
+    
+    # Sample x ~ q(x)
+    nat_params, mean_params, x_marginal, x, log_abs_det_jac_x, entropy_x = q_x(num_samples)
+    assert x.shape == (num_samples, batch_size, T, model.state_dim)
+    assert log_abs_det_jac_x.shape == (num_samples, batch_size) and entropy_x.shape == (batch_size, )
+    
+    # Compute log p(x|theta) and log p(y|x)
+    log_p_y, log_p_x = model.loss_from_samples(x.to(dtype=torch.float32), y)
+    log_p_y, log_p_x = log_p_y.double(), log_p_x.double()
+    assert log_p_x.shape == (num_samples, batch_size)
+    assert log_p_y.shape == (num_samples, batch_size)
+
+    # Compute negative ELBO loss
+    loss = - log_p_x.mean() - log_p_y.mean() - log_abs_det_jac_x.mean() - entropy_x.mean()
+    seq_loss = - log_p_x.mean(0) - log_p_y.mean(0) - log_abs_det_jac_x.mean(0) - entropy_x
     return loss, nat_params, mean_params, seq_loss
 
 def straight_through(f, x, *args, **kwargs):
