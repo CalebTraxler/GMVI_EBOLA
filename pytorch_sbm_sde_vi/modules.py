@@ -55,16 +55,18 @@ class Dense(nn.Module):
         return x
 
 class Conv(nn.Module):
-    def __init__(self, n_in, n_out, filter_size, activation=None, batch_norm=False, layer_norm=False, weight_norm=False, dropout=False):
+    def __init__(self, n_in, n_out, filter_size, activation=None, batch_norm=False, layer_norm=False, 
+                 weight_norm=False, dropout=False, weight_init=nn.init.eye_, bias_init=nn.init.zeros_):
         super().__init__()
         self.conv = nn.Conv1d(n_in, n_out, filter_size, stride=1, padding=int(np.floor((filter_size - 1)/2)))
         self.bn = None
+        self.ln = None
         self.dropout = None
 
         if batch_norm:
             self.bn = nn.BatchNorm1d(n_out)
         if layer_norm:
-            self.ln = nn.LayerNorm(n_out)
+            self.ln = nn.InstanceNorm1d(n_out)
         if weight_norm:
             raise NotImplementedError
 
@@ -74,32 +76,69 @@ class Conv(nn.Module):
             self.activation = nn.ReLU()
         elif activation == 'elu':
             self.activation = nn.ELU()
+        elif activation == 'gelu':
+            self.activation = nn.GELU()
         elif activation == 'softplus':
             self.activation = nn.Softplus()
+        elif activation == 'softmax':
+            self.activation = nn.Softmax(dim=-1)
         else:
             raise NotImplementedError
 
         if dropout:
             raise NotImplementedError
 
-        nn.init.xavier_uniform_(self.conv.weight)
-        nn.init.constant_(self.conv.bias, 0.)
+        weight_init(self.conv.weight)
+        bias_init(self.conv.bias)
         if batch_norm:
             nn.init.constant_(self.bn.weight, 1.)
             nn.init.constant_(self.bn.bias, 0.)
-        if layer_norm:
-            nn.init.constant_(self.ln.weight, 1.)
-            nn.init.constant_(self.ln.bias, 0.)
 
     def forward(self, x):
-        x = self.conv(x)
-        if self.bn:
-            x = self.bn(x)
+        x = self.conv(x.permute(0, 2, 1)).permute(0, 2, 1)
         if self.activation:
             x = self.activation(x)
+        if self.bn:
+            x = self.bn(x.permute(0, 2, 1)).permute(0, 2, 1)
+        if self.ln:
+            x = self.ln(x)
         if self.dropout:
             x = self.dropout(x)
         return x
+
+
+class XAttention(nn.Module):
+    def __init__(self, dim, timestep_classification=False):
+        super().__init__()
+        self.query_mat = nn.Linear(dim, dim, bias=False) # maybe bias = true??
+        self.key_mat = nn.Linear(dim, dim, bias=False) # maybe bias = true??
+        self.timestep_classification = timestep_classification
+
+    def forward(self, query_in, key_in, value):
+        batch_size, T, hidden_dim = query_in.shape
+        query = self.query_mat(query_in)
+        key = self.key_mat(key_in)
+
+        if self.timestep_classification:
+            # we want T x B x hidden_dim and T x M x hidden_dim
+            query = query.swapaxes(0,1)
+            key = key.swapaxes(0,1)
+
+            weights = query.matmul(key.mT)/torch.sqrt(torch.tensor(hidden_dim, device=query.device)) # T x B x M
+            weights = torch.softmax(weights, -1).permute(1,2,0).unsqueeze(-1) # B x M x T x 1
+            mu = (weights * prior_samples).sum(-3) # B x T x D
+        else:
+            query = query.reshape(-1, T * hidden_dim) # B x T
+#             query = query.reshape(-1, 1, T * hidden_dim) # B x 1 x T
+            key = key.reshape(-1, T * hidden_dim) # M x T
+#             weights = -((query - key) **2).mean(-1) # B x M
+            weights = query.matmul(key.T)/torch.sqrt(torch.tensor(T * hidden_dim, device=query.device)) # B x M
+            mu = (torch.softmax(weights, -1).unsqueeze(-1).unsqueeze(-1) * value).sum(-3) # B x M and M x T x D -> B x T x D
+        self.weights = weights.detach()
+        self.values = value.detach()
+        return mu, weights
+
+
 
 class NewArchitecture(nn.Module):
     def __init__(self, n_layers, n_in_x, n_in_y, n_units, connection_type='sequential', activation='elu',
@@ -153,14 +192,21 @@ class NewArchitecture(nn.Module):
 
 class MultiLayerPerceptron(nn.Module):
     def __init__(self, n_layers, n_in, n_units, connection_type='sequential', activation='elu',
-                 batch_norm=False, layer_norm=False, weight_norm=False, dropout=False, weight_init=nn.init.uniform_, bias_init=nn.init.uniform_):
+                 batch_norm=False, layer_norm=False, weight_norm=False, dropout=False, filter_size=None,
+                 conv=False, weight_init=nn.init.uniform_, bias_init=nn.init.uniform_):
         super().__init__()
         self.layers = nn.ModuleList([])
         self.connection_type = connection_type
 
         for i in range(n_layers):
-            layer = Dense(n_in, n_units, activation=activation, batch_norm=batch_norm, layer_norm=layer_norm, weight_norm=weight_norm, dropout=dropout,
-                          weight_init=weight_init, bias_init=bias_init)
+            if (i > 0) and conv:
+                layer = Conv(n_in, n_units, filter_size, activation=activation, batch_norm=batch_norm, 
+                             layer_norm=layer_norm, weight_norm=weight_norm, dropout=dropout,
+                             weight_init=weight_init, bias_init=bias_init)
+            else:
+                layer = Dense(n_in, n_units, activation=activation, batch_norm=batch_norm, 
+                              layer_norm=layer_norm, weight_norm=weight_norm, dropout=dropout,
+                              weight_init=weight_init, bias_init=bias_init)
             self.layers.append(layer)
             n_in = n_units
 

@@ -157,7 +157,10 @@ def cholesky(x):
         return torch.linalg.cholesky_ex(x)[0]
 
 # Get prior features by sampling from the prior and computing empirical statistics
-def get_prior_features(model, theta, num_samples):
+def get_prior_features(model, theta, num_samples, return_samples=False):
+    if return_samples:
+        og_batch_size = theta.shape[0]
+        theta = theta[:1]
     batch_size, param_dim = theta.shape
     state_dim, T = model.state_dim, model.N
     theta_tmp = (theta * torch.ones((num_samples, 1, 1), device=device)).reshape((-1, param_dim)) # (num_samples * batch_size, param_dim)
@@ -172,7 +175,11 @@ def get_prior_features(model, theta, num_samples):
     cov_pair_prior = batched_cov(x_tmp).reshape((batch_size, T-1, 2*state_dim, 2*state_dim)) # (batch_size, T, D, D)    
     
     assert loc_prior.shape == (batch_size, T, state_dim)
-    assert cov_pair_prior.shape == (batch_size, T-1, 2*state_dim, 2*state_dim)    
+    assert cov_pair_prior.shape == (batch_size, T-1, 2*state_dim, 2*state_dim) 
+    if return_samples:
+        loc_prior = loc_prior * torch.ones((og_batch_size, 1, 1), device=device)
+        cov_pair_prior = cov_pair_prior * torch.ones((og_batch_size, 1, 1, 1), device=device)
+        return loc_prior, cov_pair_prior, x.squeeze(1)
     return loc_prior, cov_pair_prior
 
 # Get obs features: (y, sigma_y) - assumes sigma_y is known
@@ -186,8 +193,8 @@ def get_obs_features(y, theta, model):
     return (y, sigma_obs, model.weight_obs) # (y, sigma_y)
 
 # Get neural network encoder input: prior features, obs features
-def get_encoder_input(model, theta, y, num_samples=500):
-    prior_features = get_prior_features(model, theta, num_samples) # (batch_size, T, D+2D^2)
+def get_encoder_input(model, theta, y, num_samples=500, return_samples=False):
+    prior_features = get_prior_features(model, theta, num_samples, return_samples=return_samples) # (batch_size, T, D+2D^2)
     obs_features = get_obs_features(y, theta, model)                      # (batch_size, T, D+1)
     return prior_features, obs_features
 

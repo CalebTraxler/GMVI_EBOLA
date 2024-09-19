@@ -237,7 +237,7 @@ def train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
 def infer_theta(model, y, y_idx, num_samples_prior, num_samples, infer_iters, 
                 infer_lr, print_every, inner_infer_iters, inner_infer_lr, inner_infer_iters_init = None,
                 fix_theta=None, automatic=False, learn_lr=False, nat_grad=True, optimize_natparams=True, 
-                optimize_mu=False, normalize_grads=False, lr_decay_factor=1., variational=None,
+                optimize_mu=False, normalize_grads=False, lr_decay_factor=1., variational=None, theta_init=None,
                 retain_optim=True, max_grad_norm=None, init_file=None, test_name=None, run_name=None):
     T, state_dim, obs_dim, dt = model.N, model.state_dim, model.obs_dim, model.dt
 
@@ -245,7 +245,10 @@ def infer_theta(model, y, y_idx, num_samples_prior, num_samples, infer_iters,
     # initialize q_theta to p_theta, which we assume is in natgrad form
         if type(model.p_theta.base_dist) is torch.distributions.multivariate_normal.MultivariateNormal:
             prec_transform = SoftplusInvTransform()
-            mu = model.p_theta.base_dist.loc
+            if theta_init is not None:
+                mu = theta_init
+            else:
+                mu = model.p_theta.base_dist.loc
             prec = 10 * 1/model.p_theta.base_dist.covariance_matrix.diag()
             q_theta = (mu * prec, prec_transform(prec))
             p_theta_base = D.normal.Normal(loc=mu, scale= model.p_theta.base_dist.covariance_matrix.diag().sqrt())
@@ -465,9 +468,10 @@ def train_DKS(device, model, infer_lr, infer_iters, y, num_samples,
     else:
         eps = torch.randn(*y.shape[:-1], 16, dtype=y.dtype).to(y.device)
         init_mean = model(y, eps)[1].double()
-        q_x.chol_diag = (torch.zeros(init_mean.shape + (16,)) + torch.eye(16) * 10.).to(device).detach().requires_grad_()
+        init_sd_inv = 100.
+        q_x.chol_diag = (torch.zeros(init_mean.shape + (16,)) + torch.eye(16) * init_sd_inv).to(device).detach().requires_grad_()
         q_x.chol_off = torch.zeros_like(q_x.chol_diag[...,:-1,:,:]).detach().requires_grad_()
-        q_x.info = (init_mean * 100.).detach().requires_grad_()
+        q_x.info = (init_mean * init_sd_inv**2).detach().requires_grad_()
 
     if automatic:
         loss, loss_hist, seq_losses, q_x_init = \
