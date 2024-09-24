@@ -103,7 +103,7 @@ class GaussMarkovArcher(GaussMarkovRegParam):
             paired_data = torch.concatenate(paired_data, axis=-1) # (batch_size, T-1, 2D)
             h_off = self.net_off(paired_data)
             chol_off_obs_out = self.chol_off_layer(h_off).reshape(batch_size, -1, self.state_dim, self.state_dim) 
-            chol_diag_obs_out = chol_diag_obs_out + torch.eye(2).to(h_off.device) * 2# temporary fix
+            chol_diag_obs_out = chol_diag_obs_out + torch.eye(2).to(h_off.device) * 10# temporary fix
             self.mu, self.chol_diag, self.chol_off = mu, chol_diag_obs_out, chol_off_obs_out
 
         self.chol_diag.retain_grad()     # (batch_size, T, D, D)

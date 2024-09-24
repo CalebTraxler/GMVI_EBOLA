@@ -251,16 +251,28 @@ def infer_theta(model, y, y_idx, num_samples_prior, num_samples, infer_iters,
                 mu = model.p_theta.base_dist.loc
             prec = 10 * 1/model.p_theta.base_dist.covariance_matrix.diag()
             q_theta = (mu * prec, prec_transform(prec))
-            p_theta_base = D.normal.Normal(loc=mu, scale= model.p_theta.base_dist.covariance_matrix.diag().sqrt())
+            p_theta_base = D.normal.Normal(loc=model.p_theta.base_dist.loc, 
+                                           scale=model.p_theta.base_dist.covariance_matrix.diag().sqrt())
         else:
             raise NotImplementedError
     elif variational == "fullrank":
         if type(model.p_theta.base_dist) is torch.distributions.multivariate_normal.MultivariateNormal:
             prec_transform = LowerCholeskyTransform(SoftplusTransform())
-            mu = model.p_theta.base_dist.loc
-            prec = 10 * torch.linalg.inv(model.p_theta.base_dist.covariance_matrix)
+            if theta_init is not None:
+                mu = theta_init
+            else:
+                mu = model.p_theta.base_dist.loc
+
+            if fix_theta is not None:
+                mu = mu[~fix_theta[0]]
+                cov = model.p_theta.base_dist.covariance_matrix[~fix_theta[0]][:,~fix_theta[0]]
+                prec = 16 * torch.linalg.inv(cov)
+                p_theta_base = D.multivariate_normal.MultivariateNormal(loc=mu, 
+                                                                        covariance_matrix=cov)
+            else:
+                prec = 16 * torch.linalg.inv(model.p_theta.base_dist.covariance_matrix)
+                p_theta_base = D.multivariate_normal.MultivariateNormal(loc=mu, covariance_matrix=model.p_theta.base_dist.covariance_matrix)
             q_theta = (prec.matmul(mu), prec_transform.inv(torch.linalg.cholesky(prec)))
-            p_theta_base = D.multivariate_normal.MultivariateNormal(loc=mu, covariance_matrix=model.p_theta.base_dist.covariance_matrix)
         else:
             raise NotImplementedError
     elif variational is None:
@@ -283,7 +295,10 @@ def infer_theta(model, y, y_idx, num_samples_prior, num_samples, infer_iters,
     loss = np.inf
     loss_hist = []
     seq_losses = []
-    
+
+    starting_lr = infer_lr
+    ending_lr = infer_lr * lr_decay_factor
+
     # Fully-optimized inference loop
     batch_size = y.shape[0]
     pbar = tqdm(total=infer_iters + 1, file=sys.stdout)
@@ -321,6 +336,11 @@ def infer_theta(model, y, y_idx, num_samples_prior, num_samples, infer_iters,
             q_theta_base = D.multivariate_normal.MultivariateNormal(loc=q_theta_frst, covariance_matrix=q_theta_var_sample)
             theta = D.transformed_distribution.TransformedDistribution(q_theta_base, 
                                                                        model.p_theta.transforms).rsample(y.shape[:1])
+            if fix_theta is not None:
+                full_theta = torch.zeros(theta.shape[0], model.p_theta.base_dist.loc.shape[-1], device=theta.device)
+                full_theta[:,fix_theta[0]] = fix_theta[1]
+                full_theta[:,~fix_theta[0]] = theta
+                theta = full_theta
         else:
             theta = torch.tile(model.p_theta.transforms[0](theta_p), (y.shape[0], 1))
 
@@ -336,13 +356,13 @@ def infer_theta(model, y, y_idx, num_samples_prior, num_samples, infer_iters,
                                          q_x, model, theta.detach(), y, y_idx, nat_grad=nat_grad,
                                          optimize_mu=False, seed=None, train_mode=False, no_pbar=True, skip_encode=skip_encode, 
                                          copy_init=False, print_every=print_every, debug_mode=False, mean_loss=True,
-                                         lr_decay_factor=lr_decay_factor, max_grad_norm=max_grad_norm)[:3]
+                                         lr_decay_factor=1., max_grad_norm=max_grad_norm)[:3]
             else:
                 _ = infer(inner_infer_lr, num_steps, num_samples,
                              q_x, model, theta.detach(), y, y_idx, nat_grad=nat_grad, optimize_mu=False,
                              seed=None, train_mode=False, no_pbar=True, skip_encode=skip_encode, copy_init=False,
                              print_every=print_every, debug_mode=False, learn_lr=learn_lr,
-                             mean_loss=True, lr_decay_factor=lr_decay_factor, 
+                             mean_loss=True, lr_decay_factor=1., 
                              max_grad_norm=max_grad_norm, normalize_grads=normalize_grads)[:3]
 
         except ValueError:
@@ -369,7 +389,10 @@ def infer_theta(model, y, y_idx, num_samples_prior, num_samples, infer_iters,
 
         if print_every > 0 and jt%print_every == 0 and jt < infer_iters:
             pbar.write('Iterative refinement {} loss: {}'.format(jt, loss))
-        
+
+        # update learning rate
+        infer_lr = starting_lr * (1-jt/infer_iters) + ending_lr * (jt/infer_iters)
+
         if jt < infer_iters:
             if variational == "meanfield":
                 gs = torch.autograd.grad(loss, (q_theta_frst, q_theta_scnd))

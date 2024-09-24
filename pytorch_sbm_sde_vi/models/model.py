@@ -205,7 +205,7 @@ class Model(nn.Module):
                     y[i][y_idx[i]] = y_sample
 
                     # reject if first observation is past time horizon, or if reject_fn is triggererd
-                    tmp_rejected[i] = (tmp[i,0] >= self.N) or reject_fn(y[i][y_idx[i]]) or reject_fn(x[i])
+                    tmp_rejected[i] = (tmp[i,0] >= self.N) or reject_fn(x[i])
 
 #             elif obs_times is not None:
 #                 obs_idx = [(row / self.dt).long() for row in obs_times]
