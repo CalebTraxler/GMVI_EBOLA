@@ -26,73 +26,6 @@ class GaussMarkovCholeskyA(GaussMarkovNatParam):
         self.timestep_classification=timestep_classification
         self.beta = nn.Parameter(torch.zeros(4))
 
-        # Encode model parameters theta
-#         if 'net_prior' in net_init.keys():
-#             self.net_prior = net_init['net_prior']
-#         else:
-#             self.net_prior = MultiLayerPerceptron(**net_arch['net_prior'])
-
-#         if 'loc_prior' in net_init.keys():
-#             self.loc_prior = net_init['loc_prior']
-#         else:
-#             self.loc_prior = Dense(net_arch['net_prior']['n_units'], self.state_dim)
-
-#         if 'chol_diag_prior_net' in net_init.keys():
-#             self.chol_diag_prior_net = net_init['chol_diag_prior_net']
-#         else:
-#             self.chol_diag_prior_net = Dense(net_arch['net_prior']['n_units'], self.K)
-
-#         if 'chol_diag_prior_vals' in net_init.keys():
-#             net_init['chol_diag_prior_vals'].shape == (self.K, self.state_dim, self.state_dim)
-#             self.chol_diag_prior_vals = nn.Parameter(net_init['chol_diag_prior_vals'])
-#             self.learn_clusters=False
-#             self.learn_covs=False
-#         else:
-#             raise NotImplementedError
-
-#         if 'chol_off_prior_vals' in net_init.keys():
-#             self.chol_off_prior_vals = nn.Parameter(net_init['chol_off_prior_vals'])
-#             self.chol_off_transform = LogitTransform(lower=-0.5, upper=0.5)
-#         else:
-#             raise NotImplementedError
-
-        # Encode observations y
-#         if 'net_obs' in net_init.keys():
-#             self.net_obs = net_init['net_obs']
-#         else:
-#             self.net_obs = MultiLayerPerceptron(**net_arch['net_obs'])
-
-#         if 'loc_obs' in net_init.keys():
-#             self.loc_obs = net_init['loc_obs']
-#         else:
-#             self.loc_obs = Dense(net_arch['net_obs']['n_units'], self.state_dim)
-
-#         if 'chol_diag_obs' in net_init.keys():
-#             self.chol_diag_obs = net_init['chol_diag_obs']
-#         else:
-#             self.chol_diag_obs = Dense(net_arch['net_obs']['n_units'], self.state_dim * self.state_dim)
-
-        # new
-#         if 'net_query' in net_init.keys():
-#             self.net_query = net_init['net_query']
-#         else:
-#             self.net_query = MultiLayerPerceptron(**net_arch['net_query'])
-
-#         if 'net_key' in net_init.keys():
-#             self.net_key = net_init['net_key']
-#         else:
-#             self.net_key = MultiLayerPerceptron(**net_arch['net_key'])
-
-#         if 'query_out' in net_init.keys():
-#             self.query_out = net_init['query_out']
-#         else:
-#             self.query_out = Dense(net_arch['net_query']['n_units'], net_arch['net_query']['n_units'])
-
-#         if 'key_out' in net_init.keys():
-#             self.key_out = net_init['key_out']
-#         else:
-#             self.key_out = Dense(net_arch['net_key']['n_units'], net_arch['net_key']['n_units'])
-
         num_layers = 3
         if 'net_query' in net_init.keys():
             self.net_query = net_init['net_query']
@@ -125,29 +58,65 @@ class GaussMarkovCholeskyA(GaussMarkovNatParam):
         self.chol_diag = None
         self.chol_off = None
 
+    def encode_mu(self, y, y_idx, prior_samples):
+        batch_size, T, D = y.shape
+        mask = y_idx.unsqueeze(-1) # B x T x 1
+        #print(y.shape) # B x T x D
+        #print(prior_samples.shape) # M x T x D
+
+        residual = None
+        log_weights = 0.
+        for i in range(len(self.net_query)):
+            query = self.net_query[i](y) * mask
+            if i > 0:
+                query = query + self.net_residual[i-1](pred) * mask
+            key = self.net_key[i](prior_samples)
+            w = self.xattention[i](query, key, prior_samples, obs_idx=y_idx)
+            log_weights = log_weights + w
+            weights = torch.softmax(log_weights, -1)
+            pred = weights.matmul(prior_samples.swapaxes(0,1)).swapaxes(0,1)
+
+        self.mu_weights = weights.detach()
+        return pred
+
+    def encode_lam_weights(self, mu, prior_samples):
+        batch_size, T, D = mu.shape
+
+        residual = None
+        log_weights = 0.
+        for i in range(len(self.net_query)):
+            query = self.net_query_lam[i](mu)
+            if i > 0:
+                query = query + self.net_residual_lam[i-1](pred)
+            key = self.net_key_lam[i](prior_samples)
+            w = self.xattention_lam[i](query, key, prior_samples)
+            log_weights = log_weights + w
+            weights = torch.softmax(log_weights, -1)
+            pred = weights.matmul(prior_samples.swapaxes(0,1)).swapaxes(0,1)
+
+        self.lam_weights = weights.detach()
+        return weights # B x M
 
     def encode_lambda(self, prior_samples, mu, sigma_obs, weight_obs, obs_idx):
         # sigma_obs.shape == (batch_size, num_obs, obs_dim)
         batch_size, num_obs, obs_dim = sigma_obs.shape
         M = prior_samples.shape[0]
 
-        # option 1, compute cov from individual mean
-#         paired_samples = torch.cat((prior_samples[..., :-1, :], prior_samples[..., 1:, :]), dim=-1) # M x (T-1) x 2D
-#         paired_mu = torch.cat((mu[..., :-1, :], mu[..., 1:, :]), dim=-1).unsqueeze(1) # B x 1 x (T-1) x 2D
-#         resids = (paired_samples - paired_mu).unsqueeze(-1) # B x M x (T-1) x 2D x 1
-#         cov_pair_prior = (resids.matmul(resids.mT).sum(1)/(paired_samples.shape[0]-1)).requires_grad_() # B x (T-1) x 2D x 2D
-        # end option 1
-        # option 2, use mean of samples as cov mean
-#         x_tmp = torch.cat((prior_samples[..., :-1, :], prior_samples[..., 1:, :]), dim=-1).permute(1,2,0)
-#         cov_pair_prior = torch.tile(torch.vmap(torch.cov)(x_tmp), (batch_size, 1,1,1)).requires_grad_()
-        # end option 2
-        # option 3, weighted version
-        lam_weights = self.encode_lam_weights(mu, prior_samples)
+        # compute weights
+        lam_weights = self.encode_lam_weights(mu, prior_samples) # B x M
+
+        # compute mumuT under those weights
         paired_samples = torch.cat((prior_samples[..., :-1, :], prior_samples[..., 1:, :]), dim=-1) # M x (T-1) x 2D
-        paired_mu = torch.cat((mu[..., :-1, :], mu[..., 1:, :]), dim=-1).unsqueeze(1) # B x 1 x (T-1) x 2D
-        resids = (paired_samples - paired_mu).unsqueeze(-1) # B x M x (T-1) x 2D x 1
-        cov_pair_prior = (resids.matmul(resids.mT) * lam_weights).sum(1) * M/(M-1) # B x M x (T-1) x 2D x 2D
-        # end option 3
+        paired_mu = lam_weights.matmul(paired_samples.swapaxes(0,1)).swapaxes(0,1).unsqueeze(-1) # B x (T-1) x 2D x 1
+        mumuT = paired_mu.matmul(paired_mu.mT) # B x (T-1) x 2D x 2D
+
+        # compute E[xxT] under those weights
+        ExxT = paired_samples.unsqueeze(-1).matmul(paired_samples.unsqueeze(-2)) # M x (T-1) x 2D x 2D
+        ExxT = lam_weights.matmul(ExxT.swapaxes(0,2)).swapaxes(0,2) # B x (T-1) x 2D x 2D
+
+        # compute covariance
+        cov_pair_prior = ExxT - mumuT # B x (T-1) x 2D x 2D
+        # end option 4
 
         # Prior contribution: Lambda_x = inv(Cov_x)
         cov_diag_prior = torch.cat((cov_pair_prior[:, :, :self.state_dim, :self.state_dim],
@@ -178,41 +147,6 @@ class GaussMarkovCholeskyA(GaussMarkovNatParam):
         assert torch.all(constraints.positive_definite.check(lambda_diag_post))
 
         return lambda_diag_post, lambda_off_post
-
-    def encode_mu(self, y, y_idx, prior_samples):
-        batch_size, T, D = y.shape
-        mask = y_idx.unsqueeze(-1) # B x T x 1
-        #print(y.shape) # B x T x D
-        #print(prior_samples.shape) # M x T x D
-
-        residual = None
-        log_weights = 0.
-        for i in range(len(self.net_query)):
-            query = self.net_query[i](y) * mask
-            if i > 0:
-                query = query + self.net_residual[i-1](pred) * mask
-            key = self.net_key[i](prior_samples)
-            pred, w = self.xattention[i](query, key, prior_samples)
-            log_weights = log_weights + w
-
-        self.mu_weights = torch.softmax(log_weights, -1).detach()
-        return (torch.softmax(log_weights, -1).unsqueeze(-1).unsqueeze(-1) * prior_samples).sum(-3)
-
-    def encode_lam_weights(self, mu, prior_samples):
-        batch_size, T, D = mu.shape
-
-        residual = None
-        log_weights = 0.
-        for i in range(len(self.net_query)):
-            query = self.net_query_lam[i](mu)
-            if i > 0:
-                query = query + self.net_residual_lam[i-1](pred)
-            key = self.net_key_lam[i](prior_samples)
-            pred, w = self.xattention_lam[i](query, key, prior_samples)
-            log_weights = log_weights + w
-
-        self.lam_weights = torch.softmax(log_weights, -1).detach()
-        return torch.softmax(log_weights, -1).unsqueeze(-1).unsqueeze(-1).unsqueeze(-1) # B x M x 1 x 1 x 1
 
     def encode(self, data, obs_idx, theta=None):
         # data.shape == (batch_size, num_obs, D)
@@ -273,63 +207,20 @@ def initialize_network(model, theta, num_samples, K, timestep_classification=Fal
     centroids = torch.linalg.cholesky(centroids) 
     centroids = LowerCholeskyTransform(SoftplusTransform()).inv(centroids)
 
-    net_prior_arch = {'n_layers': 3, #3,
-                      'n_in': model.state_dim + model.state_dim**2, #(y_t, )
-                      'n_units': 128, #128,
-                      'connection_type': 'residual',
-                      'activation': 'gelu',
-                      'batch_norm': False,
-                      'layer_norm': True,
-                      'weight_norm': False,
-                      'dropout': False}
+#     net_prior_arch = {'n_layers': 3, #3,
+#                       'n_in': model.state_dim + model.state_dim**2, #(y_t, )
+#                       'n_units': 128, #128,
+#                       'connection_type': 'residual',
+#                       'activation': 'gelu',
+#                       'batch_norm': False,
+#                       'layer_norm': True,
+#                       'weight_norm': False,
+#                       'dropout': False}
     
-    net_obs_arch = {'n_layers': 3,
-                    'n_in': 2 * model.state_dim,
-                    'n_units': 128,
-                    'connection_type': 'residual',
-                    'activation': 'gelu',
-                    'batch_norm': False,
-                    'layer_norm': True,
-                    'weight_norm': False,
-                    'dropout': False}
-
-#     net_query_arch = {'n_layers': 3,
-#                     'n_in': model.state_dim,
-#                     'n_units': 128,
-#                     'connection_type': 'sequential',
-#                     'activation': 'gelu',
-#                     'batch_norm': False,
-#                     'layer_norm': True,
-#                     'weight_norm': False,
-#                     'dropout': False,
-#                     'conv': True,
-#                     'filter_size': 5}
-
-#     net_key_arch = {'n_layers': 2, 
-#                     'n_in': model.state_dim,
+#     net_obs_arch = {'n_layers': 3,
+#                     'n_in': 2 * model.state_dim,
 #                     'n_units': 128,
 #                     'connection_type': 'residual',
-#                     'activation': 'gelu',
-#                     'batch_norm': False,
-#                     'layer_norm': True,
-#                     'weight_norm': False,
-#                     'dropout': False}
-
-#     # all dense
-#     net_query_arch = {'n_layers': 3,
-#                     'n_in': model.state_dim,
-#                     'n_units': 128,
-#                     'connection_type': 'sequential',
-#                     'activation': 'gelu',
-#                     'batch_norm': False,
-#                     'layer_norm': True,
-#                     'weight_norm': False,
-#                     'dropout': False}
-
-#     net_key_arch = {'n_layers': 3, 
-#                     'n_in': model.state_dim,
-#                     'n_units': 128,
-#                     'connection_type': 'sequential',
 #                     'activation': 'gelu',
 #                     'batch_norm': False,
 #                     'layer_norm': True,
@@ -364,11 +255,11 @@ def initialize_network(model, theta, num_samples, K, timestep_classification=Fal
     net_attn_arch = {'dim': 128,
                     'timestep_classification': False}
     
-    net_arch = {'net_prior': net_prior_arch,
-                'net_obs': net_obs_arch,
-                'net_query': net_query_arch,
+    net_arch = {'net_query': net_query_arch,
                 'net_key': net_key_arch,
                 'xattention': net_attn_arch}
+#                'net_prior': net_prior_arch,
+#                'net_obs': net_obs_arch}
 
     if old_param:
         chol_off_prior_vals = off/2

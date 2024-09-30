@@ -266,11 +266,11 @@ def infer_theta(model, y, y_idx, num_samples_prior, num_samples, infer_iters,
             if fix_theta is not None:
                 mu = mu[~fix_theta[0]]
                 cov = model.p_theta.base_dist.covariance_matrix[~fix_theta[0]][:,~fix_theta[0]]
-                prec = 16 * torch.linalg.inv(cov)
+                prec = 100 * torch.linalg.inv(cov)
                 p_theta_base = D.multivariate_normal.MultivariateNormal(loc=mu, 
                                                                         covariance_matrix=cov)
             else:
-                prec = 16 * torch.linalg.inv(model.p_theta.base_dist.covariance_matrix)
+                prec = 100 * torch.linalg.inv(model.p_theta.base_dist.covariance_matrix)
                 p_theta_base = D.multivariate_normal.MultivariateNormal(loc=mu, covariance_matrix=model.p_theta.base_dist.covariance_matrix)
             q_theta = (prec.matmul(mu), prec_transform.inv(torch.linalg.cholesky(prec)))
         else:
@@ -376,7 +376,11 @@ def infer_theta(model, y, y_idx, num_samples_prior, num_samples, infer_iters,
 
         loss, _, _, seq_loss = calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None)
         if variational is not None:
-            theta_kl_loss = D.kl.kl_divergence(q_theta_base, p_theta_base).sum()/y.shape[0]
+            if jt < 1000:
+                scaling_factor = (1-jt/1000) + (jt/1000) * y.shape[0] # start at 1, move to batch size
+            else:
+                scaling_factor = y.shape[0]
+            theta_kl_loss = D.kl.kl_divergence(q_theta_base, p_theta_base).sum()/scaling_factor#/y.shape[0]
             loss = loss + theta_kl_loss
         loss_hist.append(loss.item())
 
@@ -391,7 +395,10 @@ def infer_theta(model, y, y_idx, num_samples_prior, num_samples, infer_iters,
             pbar.write('Iterative refinement {} loss: {}'.format(jt, loss))
 
         # update learning rate
-        infer_lr = starting_lr * (1-jt/infer_iters) + ending_lr * (jt/infer_iters)
+        if jt < 1000:
+            infer_lr = starting_lr * (1-jt/1000) + ending_lr * (jt/1000)
+        else:
+            infer_lr = ending_lr
 
         if jt < infer_iters:
             if variational == "meanfield":

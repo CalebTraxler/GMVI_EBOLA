@@ -114,7 +114,7 @@ class XAttention(nn.Module):
         self.key_mat = nn.Linear(dim, dim, bias=False) # maybe bias = true??
         self.timestep_classification = timestep_classification
 
-    def forward(self, query_in, key_in, value):
+    def forward(self, query_in, key_in, value, obs_idx=None):
         batch_size, T, hidden_dim = query_in.shape
         query = self.query_mat(query_in)
         key = self.key_mat(key_in)
@@ -129,14 +129,15 @@ class XAttention(nn.Module):
             mu = (weights * prior_samples).sum(-3) # B x T x D
         else:
             query = query.reshape(-1, T * hidden_dim) # B x T
-#             query = query.reshape(-1, 1, T * hidden_dim) # B x 1 x T
             key = key.reshape(-1, T * hidden_dim) # M x T
-#             weights = -((query - key) **2).mean(-1) # B x M
-            weights = query.matmul(key.T)/torch.sqrt(torch.tensor(T * hidden_dim, device=query.device)) # B x M
-            mu = (torch.softmax(weights, -1).unsqueeze(-1).unsqueeze(-1) * value).sum(-3) # B x M and M x T x D -> B x T x D
+            if obs_idx is not None:
+                scaling_factor = T * obs_idx.sum(-1, keepdims=True)
+            else:
+                scaling_factor = torch.tensor(T * hidden_dim, device=query.device)
+            weights = query.matmul(key.T)/torch.sqrt(scaling_factor) # B x M
         self.weights = weights.detach()
         self.values = value.detach()
-        return mu, weights
+        return weights
 
 
 

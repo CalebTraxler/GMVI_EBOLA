@@ -139,13 +139,13 @@ class SCON(Model):
         assert bias_beta.shape == (batch_size, self.N, self.state_dim)
 
         # Observation params
-        num_obs = len(self.times[::self.obs_every]) #T//obs_every + 1
+        num_obs = len(self.times) #T//obs_every + 1
         if self.obs_CO2: # u b c d -> c d u b
 
             C0 = torch.eye(self.state_dim, device=self.device).unsqueeze(0) * torch.ones((batch_size, num_obs, 1, 1), device=self.device) # (N, 3, 3)
-            C1 = torch.stack([(1 - theta['a_SD']) * k_S[...,::self.obs_every],
-                              (1 - theta['a_DS']) * k_D[...,::self.obs_every],
-                              (1 - theta['a_M']) * k_M[...,::self.obs_every]], axis=-1).unsqueeze(-2) # (B, N, 1, 3) 
+            C1 = torch.stack([(1 - theta['a_SD']) * k_S,
+                              (1 - theta['a_DS']) * k_D,
+                              (1 - theta['a_M']) * k_M], axis=-1).unsqueeze(-2) # (B, N, 1, 3) 
             self.weight_obs = torch.cat((C0, C1), dim=-2) # (B, num_obs, 4, 3)
 
         return weight_alpha, bias_alpha, weight_beta, bias_beta
@@ -235,13 +235,24 @@ class SCON(Model):
         return log_prob #, weight_alpha, bias_alpha #, weight_obs # log_obs.shape == scalar
 
     def obs_log_prob(self, x, y, y_idx, theta): # log p(y|x, theta)
-        loc_y = torch.matmul(self.weight_obs, x[..., ::self.obs_every, :].unsqueeze(-1)).squeeze(-1) # (num_obs, obs_dim)
+        loc_y = torch.matmul(self.weight_obs[:,::self.obs_every], x[..., ::self.obs_every, :].unsqueeze(-1)).squeeze(-1) # (num_obs, obs_dim)
 
         sigma_y = self.get_obs_sd(theta)
         scale_y = sigma_y if self.fix_obs_scale else loc_y * sigma_y # (batch_size, num_obs, state_dim)
 
         p_y_base = D.normal.Normal(loc=loc_y, scale=scale_y) # (num_samples, batch_size, num_obs, obs_dim)
         p_y = D.transformed_distribution.TransformedDistribution(p_y_base, self.transform)
-        log_probs = p_y.log_prob(y).sum((-1, -2))
+#         log_probs = p_y.log_prob(y).sum((-1, -2))
+        log_probs = p_y.log_prob(y[...,::self.obs_every,:]).sum((-1, -2))
         #print(p_y.log_prob(y).mean((0, -1)))
         return log_probs # (num_samples, batch_size)
+
+    
+# code to transform old style into new:
+# full_y = torch.zeros(x.shape[:-1] + (y.shape[-1],), device=y.device)
+# full_y[:,::model.obs_every,:] = y
+# y_idx = torch.zeros_like(x[...,-1]).type(torch.bool)
+# y_idx[:,::model.obs_every] = True
+# y_dict = {'theta': theta,
+#           'y': full_y,
+#           'y_idx': y_idx}
