@@ -109,9 +109,12 @@ def create_GaussMarkovCholeskyAnalytic(optimize_natparams):
                 cov_pair_prior, sigma_obs, weight_obs, obs_idx)
             unc_chol_diag, unc_chol_off = self.nat_to_unc(lambda_diag_post, lambda_off_post)
 
-            self.chol_diag, self.chol_off = unc_chol_diag, unc_chol_off
-            self.chol_diag.requires_grad = True     # (batch_size, T, D, D)
-            self.chol_off.requires_grad = True      # (batch_size, T - 1, D, D)
+            if type(self.chol_diag) is torch.nn.parameter.Parameter:
+                self.chol_diag, self.chol_off  = torch.nn.Parameter(unc_chol_diag), torch.nn.Parameter(unc_chol_off)
+            else:
+                self.chol_diag, self.chol_off = unc_chol_diag, unc_chol_off
+                self.chol_diag.requires_grad = True     # (batch_size, T, D, D)
+                self.chol_off.requires_grad = True      # (batch_size, T - 1, D, D)
 
             # Reset information (inv(covariance) * loc) parameters
             info = self.encode_eta(loc_prior, y, obs_idx, weight_obs, *lambda_tmp)
@@ -121,8 +124,12 @@ def create_GaussMarkovCholeskyAnalytic(optimize_natparams):
                 self.info.requires_grad = True          # (batch_size, T, D)
             else:
                 chol_diag_posdef = self.arg_transforms['chol_diag'](self.chol_diag)
-                self.mu = self.mu_from_nat(chol_diag_posdef, self.chol_off, self.info).detach()
-                self.mu.requires_grad = True
+                mu = self.mu_from_nat(chol_diag_posdef, self.chol_off, self.info).detach()
+                if type(self.chol_diag) is torch.nn.parameter.Parameter:
+                    self.mu = torch.nn.Parameter(mu)
+                else:
+                    self.mu = mu
+                    self.mu.requires_grad = True
 
         def step(self, lr, g, train_mode=False):
             if not self.optimize_mu:
@@ -182,20 +189,20 @@ def train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
 
     skip_encode = init_file is not None
     if automatic:
-        loss, loss_hist, seq_losses, q_x_init = \
+        loss, loss_hist, seq_losses, q_x_init, times = \
             infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx,
                   nat_grad=nat_grad, optimize_mu=optimize_mu,
                   seed=None, train_mode=False, num_samples_prior=num_samples_prior,
                   print_every=print_every, debug_mode=debug_mode, lr_decay_factor=lr_decay_factor,
-                  skip_encode=skip_encode, max_grad_norm=max_grad_norm)
+                  skip_encode=skip_encode, max_grad_norm=max_grad_norm, return_times=True)
     else:
-        loss, loss_hist, seq_losses, q_x_init = \
+        loss, loss_hist, seq_losses, q_x_init, times = \
             infer(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx,
                   nat_grad=nat_grad, optimize_mu=optimize_mu,
                   seed=None, train_mode=False, num_samples_prior=num_samples_prior,
                   print_every=print_every, debug_mode=debug_mode, 
                   skip_encode=skip_encode, max_grad_norm=max_grad_norm, 
-                  lr_decay_factor=lr_decay_factor, normalize_grads=normalize_grads)
+                  lr_decay_factor=lr_decay_factor, normalize_grads=normalize_grads, return_times=True)
     if loss is not None:
         print('Inference successful - final loss:', loss.item())
     else:
@@ -205,7 +212,8 @@ def train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
     out = {'q_x': q_x,
            'q_x_init': q_x_init,
            'losses': loss_hist,
-           'seq_losses': seq_losses}
+           'seq_losses': seq_losses,
+           'times': times}
 
     if loss is None:
         out['nat_params'] = nat_params
@@ -354,12 +362,13 @@ def infer_theta(model, y, y_idx, num_samples_prior, num_samples, infer_iters,
             if automatic:
                 _ = infer_torch_optim(inner_infer_lr, num_steps, num_samples, 
                                          q_x, model, theta.detach(), y, y_idx, nat_grad=nat_grad,
-                                         optimize_mu=False, seed=None, train_mode=False, no_pbar=True, skip_encode=skip_encode, 
-                                         copy_init=False, print_every=print_every, debug_mode=False, mean_loss=True,
+                                         optimize_mu=optimize_mu, seed=None, train_mode=False, no_pbar=True, 
+                                         skip_encode=skip_encode, copy_init=False, 
+                                         print_every=print_every, debug_mode=False, mean_loss=True,
                                          lr_decay_factor=1., max_grad_norm=max_grad_norm)[:3]
             else:
                 _ = infer(inner_infer_lr, num_steps, num_samples,
-                             q_x, model, theta.detach(), y, y_idx, nat_grad=nat_grad, optimize_mu=False,
+                             q_x, model, theta.detach(), y, y_idx, nat_grad=nat_grad, optimize_mu=optimize_mu,
                              seed=None, train_mode=False, no_pbar=True, skip_encode=skip_encode, copy_init=False,
                              print_every=print_every, debug_mode=False, learn_lr=learn_lr,
                              mean_loss=True, lr_decay_factor=1., 
@@ -376,11 +385,14 @@ def infer_theta(model, y, y_idx, num_samples_prior, num_samples, infer_iters,
 
         loss, _, _, seq_loss = calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None)
         if variational is not None:
-            if jt < 1000:
-                scaling_factor = (1-jt/1000) + (jt/1000) * y.shape[0] # start at 1, move to batch size
-            else:
-                scaling_factor = y.shape[0]
-            theta_kl_loss = D.kl.kl_divergence(q_theta_base, p_theta_base).sum()/scaling_factor#/y.shape[0]
+#             if jt < 1000:
+#                 scaling_factor = 1
+#             elif jt < 2000:
+#                 steps_in = jt-1000
+#                 scaling_factor = (1-steps_in/1000) + (steps_in/1000) * y.shape[0] # start at 1, move to batch size
+#             else:
+#                 scaling_factor = y.shape[0]
+            theta_kl_loss = D.kl.kl_divergence(q_theta_base, p_theta_base).sum()#/scaling_factor#/y.shape[0]
             loss = loss + theta_kl_loss
         loss_hist.append(loss.item())
 
@@ -426,19 +438,27 @@ def infer_theta(model, y, y_idx, num_samples_prior, num_samples, infer_iters,
                 gs = torch.autograd.grad(loss, theta_p)
                 theta_p = (theta_p - infer_lr * gs[0]).detach().requires_grad_()
 
-        if jt == 0:
+        if hasattr(q_x, 'chol_diag_posdef'):
+            q_x.chol_diag_posdef = q_x.chol_diag_posdef.detach()
+
+        if jt == 0 and type(q_x.chol_diag) is not torch.nn.parameter.Parameter:
             q_x.info = q_x.info.detach().requires_grad_()
             q_x.chol_diag = q_x.chol_diag.detach().requires_grad_()
             q_x.chol_off = q_x.chol_off.detach().requires_grad_()
+        elif jt == 0:
             q_x_init = copy.deepcopy(q_x)
 
         pbar.update(1)
 
     print('Inference successful - final loss:', loss.item())
     # allows for deepcopying
-    q_x.info = q_x.info.detach().requires_grad_()
-    q_x.chol_diag = q_x.chol_diag.detach().requires_grad_()
-    q_x.chol_off = q_x.chol_off.detach().requires_grad_()
+    if hasattr(q_x, 'chol_diag_posdef'):
+        q_x.chol_diag_posdef = q_x.chol_diag_posdef.detach()
+
+    if type(q_x.chol_diag) is not torch.nn.parameter.Parameter:
+        q_x.info = q_x.info.detach().requires_grad_()
+        q_x.chol_diag = q_x.chol_diag.detach().requires_grad_()
+        q_x.chol_off = q_x.chol_off.detach().requires_grad_()
 
     if variational:
         out = {'q_x': q_x,

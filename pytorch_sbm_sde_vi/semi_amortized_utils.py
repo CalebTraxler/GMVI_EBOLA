@@ -9,6 +9,7 @@ from matplotlib import cm
 import matplotlib.pyplot as plt
 import numpy as np
 from tqdm import tqdm
+import time
 import sys
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -165,6 +166,8 @@ def get_prior_features(model, theta, num_samples, return_samples=False):
     state_dim, T = model.state_dim, model.N
     theta_tmp = (theta * torch.ones((num_samples, 1, 1), device=device)).reshape((-1, param_dim)) # (num_samples * batch_size, param_dim)
     x = model.sample(num_samples * batch_size, theta_tmp)[0].reshape((num_samples, batch_size, T, state_dim)) # (num_samples, batch_size, T, D)
+    if hasattr(model, 'param_names'):
+        x = model.transform[0].inv(x)
     if model.weight_obs.ndim > 2: # (B x num_samples, num_obs, 4, 3)
         model.weight_obs = model.weight_obs.reshape((num_samples, batch_size) + model.weight_obs.shape[-3:]).mean(0)
 
@@ -190,6 +193,8 @@ def get_obs_features(y, theta, model):
     else:
         sigma_obs = model.get_obs_sd(theta).reshape((-1, 1, 1)) * y  # (batch_size, num_obs, obs_dim)
     assert sigma_obs.shape == (batch_size, num_obs, obs_dim)
+    if hasattr(model, 'param_names'):
+        return (model.transform[0].inv(y), 10 * sigma_obs, model.weight_obs) # (y, sigma_y)
     return (y, sigma_obs, model.weight_obs) # (y, sigma_y)
 
 # Get neural network encoder input: prior features, obs features
@@ -229,9 +234,12 @@ def infer(*args, **kwargs):
 def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx, max_grad_norm=None, dks=False,
                     nat_grad=False, optimize_natparams=True, optimize_mu=False, seed=None, train_mode=False, 
                     num_samples_prior=500, print_every=False, debug_mode=False, learn_lr=False, mean_loss=False,
-                    no_pbar=False, skip_encode=False, lr_decay_factor=1., normalize_grads=False, copy_init=True):
+                    no_pbar=False, skip_encode=False, lr_decay_factor=1., normalize_grads=False, copy_init=True, 
+                    return_times=False):
     if train_mode:
         no_pbar = True
+
+    start = time.time()
 
     if not skip_encode:
         prior_features, obs_features = get_encoder_input(model, theta, y, num_samples=num_samples_prior)
@@ -248,6 +256,7 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
     loss = np.inf
     loss_hist = []
     seq_losses = []
+    times = []
 
     # If eval_mode is on, don't create/retain grad graph at the end of each iteration
     # Otherwise, will cause a memory leak
@@ -315,6 +324,7 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
 
             infer_lr = starting_lr * (1-jt/infer_iters) + ending_lr * (jt/infer_iters)
             q_x.step(infer_lr, g, train_mode)
+        times.append(time.time() - start)
         
         if not no_pbar:
             pbar.update(1)
@@ -324,13 +334,20 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
         loss = loss_hist.mean()
         loss_hist = loss_hist.detach()
 
+    if return_times:
+        return loss, loss_hist, seq_losses, q_x_init, times
     return loss, loss_hist, seq_losses, q_x_init
 
 # Full optimization using Torch optimizer (potentially doesn't work for semi-amortized unrolled gradient)
 def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx, max_grad_norm=None,
                       nat_grad=False, optimize_natparams=True, optimize_mu=False, seed=None, 
-                      train_mode=False, num_samples_prior=500, print_every=False, lr_decay_factor=1.,
-                      debug_mode=False, mean_loss=False, skip_encode=False, copy_init=True):
+                      no_pbar=False, train_mode=False, num_samples_prior=500, print_every=False, lr_decay_factor=1.,
+                      debug_mode=False, mean_loss=False, skip_encode=False, copy_init=True, return_times=False):
+    if train_mode:
+        no_pbar = True
+
+    start = time.time()
+
     if not skip_encode:
         prior_features, obs_features = get_encoder_input(model, theta, y, num_samples=num_samples_prior)
         # prior_features: (mu_x, cov_pair_x)
@@ -358,6 +375,7 @@ def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, 
     loss = np.inf
     loss_hist = []
     seq_losses = []
+    times = []
 
     # If eval_mode is on, don't create/retain grad graph at the end of each iteration
     # Otherwise, will cause a memory leak
@@ -366,7 +384,8 @@ def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, 
     
     # Fully-optimized inference loop
     batch_size = y.shape[0]
-    pbar = tqdm(total=infer_iters + 1, file=sys.stdout)
+    if not no_pbar:
+        pbar = tqdm(total=infer_iters + 1, file=sys.stdout)
     starting_lr = infer_lr
     ending_lr = infer_lr * lr_decay_factor
 
@@ -386,7 +405,7 @@ def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, 
             loss_hist.append(loss.item())
         seq_losses.append(seq_loss.detach())
 
-        if print_every > 0 and jt%print_every == 0 and jt < infer_iters:
+        if print_every > 0 and jt%print_every == 0 and jt < infer_iters and not no_pbar:
             pbar.write('Iterative refinement {} loss: {}'.format(jt, loss))
         
         if jt < infer_iters:
@@ -406,14 +425,18 @@ def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, 
                 g['lr'] = starting_lr * (1-jt/infer_iters) + ending_lr * (jt/infer_iters)
 
             optimizer.step()
+        times.append(time.time() - start)
             
-        pbar.update(1)
+        if not no_pbar:
+            pbar.update(1)
 
     if mean_loss:
         loss_hist = torch.stack(loss_hist)
         loss = loss_hist.mean()
         loss_hist = loss_hist.detach()
 
+    if return_times:
+        return loss, loss_hist, seq_losses, q_x_init, times
     return loss, loss_hist, seq_losses, q_x_init
 
 def calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None, min_x=None, max_x=None):

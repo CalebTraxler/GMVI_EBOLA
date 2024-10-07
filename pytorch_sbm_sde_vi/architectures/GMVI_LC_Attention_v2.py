@@ -163,11 +163,11 @@ class GaussMarkovCholeskyA(GaussMarkovNatParam):
 
         batched_block_trid_matmul = torch.vmap(block_trid_matmul)
         self.info = batched_block_trid_matmul(lambda_diag_post, lambda_off_post, mu) # (T, D)
-        self.info.retain_grad()          # (batch_size, T, D)
-
         self.chol_diag, self.chol_off = self.nat_to_unc(lambda_diag_post, lambda_off_post)
-        self.chol_diag.retain_grad()     # (batch_size, T, D, D)
-        self.chol_off.retain_grad()      # (batch_size, T - 1, D, D)
+        if self.info.requires_grad:
+            self.info.retain_grad()          # (batch_size, T, D)
+            self.chol_diag.retain_grad()     # (batch_size, T, D, D)
+            self.chol_off.retain_grad()      # (batch_size, T - 1, D, D)
 
     def step(self, lr, g, train_mode=False):
         info_grad, chol_diag_grad, chol_off_grad = g
@@ -409,20 +409,20 @@ def train_refine(q_x, device, model, infer_lr, infer_iters, y_dict, num_samples,
 
     theta, y, y_idx = y_dict['theta'], y_dict['y'], y_dict['y_idx']
     if automatic:
-        loss, loss_hist, seq_losses, q_x_init = \
+        loss, loss_hist, seq_losses, q_x_init, times = \
             infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx,
                   nat_grad=nat_grad, optimize_mu=optimize_mu,
                   seed=None, train_mode=train_mode, num_samples_prior=num_samples_prior,
                   print_every=print_every, debug_mode=debug_mode, lr_decay_factor=lr_decay_factor,
-                  copy_init=copy_init, skip_encode=True, max_grad_norm=max_grad_norm)
+                  copy_init=copy_init, skip_encode=True, max_grad_norm=max_grad_norm, return_times=True)
     else:
-        loss, loss_hist, seq_losses, q_x_init = \
+        loss, loss_hist, seq_losses, q_x_init, times = \
             infer(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx,
                   nat_grad=nat_grad, optimize_mu=optimize_mu,
                   seed=None, train_mode=train_mode, num_samples_prior=num_samples_prior,
                   print_every=print_every, debug_mode=debug_mode, 
                   copy_init=copy_init, skip_encode=True, max_grad_norm=max_grad_norm, 
-                  lr_decay_factor=lr_decay_factor, normalize_grads=normalize_grads)
+                  lr_decay_factor=lr_decay_factor, normalize_grads=normalize_grads, return_times=True)
     if loss is not None:
         print('Inference successful - final loss:', loss.item())
     else:
@@ -432,7 +432,8 @@ def train_refine(q_x, device, model, infer_lr, infer_iters, y_dict, num_samples,
     out = {'q_x': q_x,
            'q_x_init': q_x_init,
            'losses': loss_hist,
-           'seq_losses': seq_losses}
+           'seq_losses': seq_losses,
+           'times': times}
 
     if loss is None:
         out['nat_params'] = nat_params
@@ -463,7 +464,7 @@ def train_refine(q_x, device, model, infer_lr, infer_iters, y_dict, num_samples,
 def train_semiamortized(model, theta, y, y_idx, K, num_samples_prior, 
                         num_samples, infer_iters, infer_lr, print_every,
                         inner_infer_iters, inner_infer_lr, automatic=False, learn_lr=False,
-                        learn_clusters=False, learn_covs=False, lambda_override=None,
+                        timestep_classification=False, learn_clusters=False, learn_covs=False,
                         nat_grad=True, normalize_grads=True, lr_decay_factor=1., old_param=True, 
                         max_grad_norm=None, init_file=None, test_name=None, run_name=None, data_file=None):
 
@@ -493,13 +494,12 @@ def train_semiamortized(model, theta, y, y_idx, K, num_samples_prior,
     else:
         save_dir = (f'./results/sim/{model.__class__.__name__}'
                     f'-{model.diffusion_type}/')
+
     if not os.path.exists(save_dir):
         os.makedirs(save_dir)
 
     q_x.learn_clusters = learn_clusters
     q_x.learn_covs = learn_covs
-    if lambda_override is not None:
-        q_x.lambda_override = lambda_override
 
     q_x_init = copy.deepcopy(q_x)
     q_x_init.encode(obs_features, y_idx, theta=prior_features)
@@ -538,14 +538,14 @@ def train_semiamortized(model, theta, y, y_idx, K, num_samples_prior,
                 loss, _, seq_loss = infer_torch_optim(inner_infer_lr, inner_infer_iters, num_samples, 
                                          q_x, model, theta, y, y_idx, nat_grad=nat_grad,
                                          optimize_mu=False, seed=None, train_mode=True, skip_encode=True, 
-                                         copy_init=False, print_every=print_every, debug_mode=False, mean_loss=False,
+                                         copy_init=False, print_every=print_every, debug_mode=False, mean_loss=True,
                                          lr_decay_factor=lr_decay_factor, max_grad_norm=max_grad_norm)[:3]
             else:
                 loss, _, seq_loss = infer(inner_infer_lr, inner_infer_iters, num_samples,
                              q_x, model, theta, y, y_idx, nat_grad=nat_grad, optimize_mu=False,
                              seed=None, train_mode=True, skip_encode=True, copy_init=False,
                              print_every=print_every, debug_mode=False, learn_lr=learn_lr,
-                             mean_loss=False, lr_decay_factor=lr_decay_factor, 
+                             mean_loss=True, lr_decay_factor=lr_decay_factor, 
                              max_grad_norm=max_grad_norm, normalize_grads=normalize_grads)[:3]
 
         except ValueError:
@@ -557,12 +557,6 @@ def train_semiamortized(model, theta, y, y_idx, K, num_samples_prior,
 
         if print_every > 0 and jt%print_every == 0 and jt < infer_iters:
             pbar.write('Iterative refinement {} loss: {}'.format(jt, loss))
-#             out = {'q_x': q_x,
-#                    'q_x_init': q_x_init,
-#                    'losses': loss_hist,
-#                    'seq_losses': seq_losses}
-#             out_file = f'{save_dir}/checkpoint_LC_{jt}.pt'
-#             torch.save(out, out_file, pickle_module=dill)
         
         if jt < infer_iters:
             # Backward and step
@@ -588,6 +582,233 @@ def train_semiamortized(model, theta, y, y_idx, K, num_samples_prior,
            'losses': loss_hist,
            'seq_losses': seq_losses,
            'optim': optimizer.state_dict()}
+
+    # Save output
+    grad_type = 'nat' if nat_grad else 'reg'
+    optim_param_name = 'info' #'mu' if optimize_mu else 'info'
+
+    if run_name is not None:
+        out_file = f'{save_dir}/out_{run_name}.pt'
+    else:
+        out_file = f'{save_dir}/{grad_type}grad_analytical_init_{optim_param_name}.pt'
+    torch.save(out, out_file, pickle_module=dill)
+    print('Output saved to', out_file)
+
+    return out
+
+def infer_theta(q_x, model, y, y_idx, num_samples_prior, num_samples, infer_iters, 
+                infer_lr, print_every, inner_infer_iters, inner_infer_lr, inner_infer_iters_init = None,
+                refine=False, fix_theta=None, automatic=False, learn_lr=False, nat_grad=True, optimize_natparams=True, 
+                optimize_mu=False, normalize_grads=False, lr_decay_factor=1., variational=None, theta_init=None,
+                retain_optim=True, max_grad_norm=None, init_file=None, test_name=None, run_name=None):
+    T, state_dim, obs_dim, dt = model.N, model.state_dim, model.obs_dim, model.dt
+
+    if variational == "meanfield":
+    # initialize q_theta to p_theta, which we assume is in natgrad form
+        if type(model.p_theta.base_dist) is torch.distributions.multivariate_normal.MultivariateNormal:
+            prec_transform = SoftplusInvTransform()
+            if theta_init is not None:
+                mu = theta_init
+            else:
+                mu = model.p_theta.base_dist.loc
+            prec = 10 * 1/model.p_theta.base_dist.covariance_matrix.diag()
+            q_theta = (mu * prec, prec_transform(prec))
+            p_theta_base = D.normal.Normal(loc=model.p_theta.base_dist.loc, 
+                                           scale=model.p_theta.base_dist.covariance_matrix.diag().sqrt())
+        else:
+            raise NotImplementedError
+    elif variational == "fullrank":
+        if type(model.p_theta.base_dist) is torch.distributions.multivariate_normal.MultivariateNormal:
+            prec_transform = LowerCholeskyTransform(SoftplusTransform())
+            if theta_init is not None:
+                mu = theta_init
+            else:
+                mu = model.p_theta.base_dist.loc
+
+            if fix_theta is not None:
+                mu = mu[~fix_theta[0]]
+                cov = model.p_theta.base_dist.covariance_matrix[~fix_theta[0]][:,~fix_theta[0]]
+                prec = 100 * torch.linalg.inv(cov)
+                p_theta_base = D.multivariate_normal.MultivariateNormal(loc=mu, 
+                                                                        covariance_matrix=cov)
+            else:
+                prec = 100 * torch.linalg.inv(model.p_theta.base_dist.covariance_matrix)
+                p_theta_base = D.multivariate_normal.MultivariateNormal(loc=mu, covariance_matrix=model.p_theta.base_dist.covariance_matrix)
+            q_theta = (prec.matmul(mu), prec_transform.inv(torch.linalg.cholesky(prec)))
+        else:
+            raise NotImplementedError
+    elif variational is None:
+        theta_p = model.p_theta.base_dist.loc.clone().requires_grad_()
+    else:
+        raise NotImplementedError
+
+    if test_name is not None:
+        save_dir = './results/sim/{}'.format(test_name)
+    else:
+        save_dir = (f'./results/sim/{model.__class__.__name__}'
+                    f'-{model.diffusion_type}/')
+    if not os.path.exists(save_dir):
+        os.makedirs(save_dir)
+
+    loss = np.inf
+    loss_hist = []
+    seq_losses = []
+
+    starting_lr = infer_lr
+    ending_lr = infer_lr * lr_decay_factor
+
+    # Fully-optimized inference loop
+    batch_size = y.shape[0]
+    pbar = tqdm(total=infer_iters + 1, file=sys.stdout)
+
+    for jt in range(infer_iters + 1):
+        if variational == "meanfield":
+            # for natural gradient optimization of theta, compute expected statistics
+            q_theta_var = 1/prec_transform.inv(q_theta[1])
+            q_theta_frst = (q_theta[0] * q_theta_var).requires_grad_()
+            q_theta_scnd = (q_theta_var + q_theta_frst.detach()**2).requires_grad_()
+
+            # sample theta
+            q_theta_sd = (q_theta_scnd - q_theta_frst**2).sqrt()
+            q_theta_base = D.normal.Normal(loc=q_theta_frst, scale=q_theta_sd)
+            theta = D.transformed_distribution.TransformedDistribution(q_theta_base, 
+                                                                       model.p_theta.transforms).rsample(y.shape[:1])
+            if fix_theta is not None:
+                theta[:,fix_theta[0]] = fix_theta[1]
+
+        elif variational == "fullrank":
+            # for natural gradient optimization of theta, compute expected statistics
+            q_theta_L = prec_transform(q_theta[1])
+            q_theta_prec = q_theta_L.matmul(q_theta_L.T) + torch.eye(q_theta[0].shape[-1], device=q_theta[0].device) * 1e-6
+            try:
+                q_theta_var = torch.linalg.inv(q_theta_prec)
+            except:
+                return q_theta, q_theta_prec
+
+            q_theta_frst = (q_theta_var.matmul(q_theta[0])).requires_grad_()
+            q_theta_scnd = q_theta_var + torch.outer(q_theta_frst.detach(), q_theta_frst.detach())
+            q_theta_scnd = (q_theta_scnd.tril() + q_theta_scnd.tril(-1)).requires_grad_()
+
+            # sample theta
+            q_theta_var_sample = (q_theta_scnd.tril() + q_theta_scnd.tril().T)/2 - torch.outer(q_theta_frst, q_theta_frst)
+            q_theta_base = D.multivariate_normal.MultivariateNormal(loc=q_theta_frst, covariance_matrix=q_theta_var_sample)
+            theta = D.transformed_distribution.TransformedDistribution(q_theta_base, 
+                                                                       model.p_theta.transforms).rsample(y.shape[:1])
+            if fix_theta is not None:
+                full_theta = torch.zeros(theta.shape[0], model.p_theta.base_dist.loc.shape[-1], device=theta.device)
+                full_theta[:,fix_theta[0]] = fix_theta[1]
+                full_theta[:,~fix_theta[0]] = theta
+                theta = full_theta
+        else:
+            theta = torch.tile(model.p_theta.transforms[0](theta_p), (y.shape[0], 1))
+
+        if (jt == 0) and (inner_infer_iters_init is not None):
+            num_steps = inner_infer_iters_init
+        else:
+            num_steps = inner_infer_iters
+            
+        try:
+            with torch.no_grad():
+                prior_features, obs_features = get_encoder_input(model, theta, y,
+                                                                 num_samples=num_samples_prior,
+                                                                 return_samples=True)
+                q_x.encode(obs_features, y_idx, theta=prior_features)
+            if refine:
+                q_x.info = q_x.info.requires_grad_()
+                q_x.chol_diag = q_x.chol_diag.requires_grad_()
+                q_x.chol_off = q_x.chol_off.requires_grad_()
+                _ = infer(inner_infer_lr, num_steps, num_samples,
+                          q_x, model, theta.detach(), y, y_idx, nat_grad=nat_grad, optimize_mu=False,
+                          seed=None, train_mode=False, no_pbar=True, skip_encode=True, copy_init=False,
+                          print_every=print_every, debug_mode=False, learn_lr=learn_lr,
+                          mean_loss=True, lr_decay_factor=1., 
+                          max_grad_norm=max_grad_norm, normalize_grads=normalize_grads)
+            loss, _, _, seq_loss = calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None)
+        except ValueError:
+            print("Exiting early on iteration {}".format(jt))
+            break
+
+        if variational is not None:
+            anneal_steps = 50
+            if jt < anneal_steps:
+                scaling_factor = 1
+            elif jt < 2 * anneal_steps:
+                steps_in = jt - anneal_steps
+                scaling_factor = (1-steps_in/50) + (steps_in/50) * y.shape[0] # start at 1, move to batch size
+            else:
+                scaling_factor = y.shape[0]
+            theta_kl_loss = D.kl.kl_divergence(q_theta_base, p_theta_base).sum()/scaling_factor
+            loss = loss + theta_kl_loss
+        loss_hist.append(loss.item())
+
+        if variational == "meanfield":
+            seq_losses.append(q_theta_frst)
+        elif variational == "fullrank":
+            seq_losses.append(q_theta_frst)    
+        else:
+            seq_losses.append(theta.detach())
+
+        if print_every > 0 and jt%print_every == 0 and jt < infer_iters:
+            pbar.write('Iterative refinement {} loss: {}'.format(jt, loss))
+
+        # update learning rate
+        if jt < 1000:
+            infer_lr = starting_lr * (1-jt/1000) + ending_lr * (jt/1000)
+        else:
+            infer_lr = ending_lr
+
+        if jt < infer_iters:
+            if variational == "meanfield":
+                gs = torch.autograd.grad(loss, (q_theta_frst, q_theta_scnd))
+                new_eta = (q_theta[0] - infer_lr * gs[0]).detach().requires_grad_()
+                with fwAD.dual_level():
+                    dual_neghalf_prec = fwAD.make_dual(-1/2 * prec_transform.inv(q_theta[1]), gs[1])
+                    dual_prec_param = prec_transform(-2 * dual_neghalf_prec)
+                    prec_param_grad = fwAD.unpack_dual(dual_prec_param).tangent
+
+                new_prec = (q_theta[1] - infer_lr * prec_param_grad).detach().requires_grad_()
+                q_theta = (new_eta, new_prec)
+            elif variational == "fullrank":
+                gs = torch.autograd.grad(loss, (q_theta_frst, q_theta_scnd))
+                new_eta = (q_theta[0] - infer_lr * gs[0]).detach().requires_grad_()
+                with fwAD.dual_level():
+                    dual_neghalf_prec = fwAD.make_dual(-1/2 * q_theta_prec.tril(), gs[1])
+                    full_prec = -2 * (dual_neghalf_prec + dual_neghalf_prec.tril(-1).T)
+                    dual_prec_param = prec_transform.inv(torch.linalg.cholesky(full_prec))
+                    prec_param_grad = fwAD.unpack_dual(dual_prec_param).tangent
+
+                new_prec = (q_theta[1] - infer_lr * prec_param_grad).detach().requires_grad_()
+                q_theta = (new_eta, new_prec)
+            else:
+                gs = torch.autograd.grad(loss, theta_p)
+                theta_p = (theta_p - infer_lr * gs[0]).detach().requires_grad_()
+
+        if jt == 0:
+            q_x.info = q_x.info.detach().requires_grad_()
+            q_x.chol_diag = q_x.chol_diag.detach().requires_grad_()
+            q_x.chol_off = q_x.chol_off.detach().requires_grad_()
+            q_x_init = copy.deepcopy(q_x)
+
+        pbar.update(1)
+
+    print('Inference successful - final loss:', loss.item())
+    # allows for deepcopying
+    q_x.info = q_x.info.detach().requires_grad_()
+    q_x.chol_diag = q_x.chol_diag.detach().requires_grad_()
+    q_x.chol_off = q_x.chol_off.detach().requires_grad_()
+
+    if variational:
+        out = {'q_x': q_x,
+               'q_x_init': q_x_init,
+               'losses': loss_hist,
+               'seq_losses': seq_losses,
+               'q_theta': q_theta}
+    else:
+        out = {'q_x': q_x,
+               'q_x_init': q_x_init,
+               'losses': loss_hist,
+               'seq_losses': seq_losses,
+               'q_theta': theta}
 
     # Save output
     grad_type = 'nat' if nat_grad else 'reg'

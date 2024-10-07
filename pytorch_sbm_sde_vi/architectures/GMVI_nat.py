@@ -148,9 +148,10 @@ class GaussMarkovNatParam(ADVI):
             raise ValueError
 
         # Straight-through trick to compute natural gradients
-        e_x.retain_grad()
-        e_x_sq.retain_grad()
-        e_x_pair.retain_grad()
+        if e_x.requires_grad:
+            e_x.retain_grad()
+            e_x_sq.retain_grad()
+            e_x_pair.retain_grad()
 
         # Compute entropy
         entropy = big_H + 0.5 * self.state_dim * self.T * (1 + torch.log(2*np.pi*torch.ones([], device=self.device))) # (batch_size, )
