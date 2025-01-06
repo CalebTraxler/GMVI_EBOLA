@@ -35,7 +35,7 @@ model.p_x0 = torch.load(x0_file, map_location=device)
 
 # Create directories for running experiments
 init_file = None
-test_name = 'exp01_LVDense'
+test_name = 'exp01_LVDense_wt'
 save_dir = os.path.join('results', 'sim', test_name)
 if not os.path.exists(save_dir):
     os.makedirs(save_dir)
@@ -51,77 +51,85 @@ y_dict = {'theta': theta,
 batch_size = theta.shape[0]
 
 ### nat grad
-# infer_lr = 1e-2 * batch_size
-# out_nat = train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
-#                          seed=seed, print_every=print_every, nat_grad=True,
-#                          num_samples_prior=num_samples_prior, init_file=init_file,
-#                          normalize_grads=False, test_name=test_name, run_name='natgrad')
+infer_lr = 1e-2 * batch_size
+out_nat = train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
+                         seed=seed, print_every=print_every, nat_grad=True,
+                         num_samples_prior=num_samples_prior, init_file=init_file,
+                         normalize_grads=False, test_name=test_name, run_name='natgrad')
 
 ### nat normalized
-# infer_lr = 1.
-# out_nat = train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
-#                          seed=seed, print_every=print_every, nat_grad=True,
-#                          num_samples_prior=num_samples_prior, init_file=init_file,
-#                          normalize_grads=True, test_name=test_name, run_name='natgrad_normalized')
+infer_lr = 1.
+out_nat = train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
+                         seed=seed, print_every=print_every, nat_grad=True,
+                         num_samples_prior=num_samples_prior, init_file=init_file,
+                         normalize_grads=True, test_name=test_name, run_name='natgrad_normalized')
 
 ### Bamler & Mandt
-# infer_lr = 1e-2
-# out_adam_chol_mu = train_analytic(
-#     device, model, infer_lr, infer_iters, y_dict, num_samples,
-#     seed=seed, print_every=print_every, nat_grad=False, 
-#     optimize_natparams=False, optimize_mu=True,
-#     num_samples_prior=num_samples_prior, init_file=init_file, automatic=True,
-#     test_name=test_name, run_name='adam_chol_mu_e2')
+infer_lr = 1e-2
+out_adam_chol_mu = train_analytic(
+    device, model, infer_lr, infer_iters, y_dict, num_samples,
+    seed=seed, print_every=print_every, nat_grad=False, 
+    optimize_natparams=False, optimize_mu=True,
+    num_samples_prior=num_samples_prior, init_file=init_file, automatic=True,
+    test_name=test_name, run_name='adam_chol_mu_e2')
 
 ### attention amortized
-# from architectures.GMVI_LC_Attention import train_amortized
-# K = 16
-# infer_lr = 1e-3
-# infer_iters = 1024
-# print_every = 64
-# num_samples = 128
+from architectures.GMVI_LC_Attention_v2 import train_amortized
+K = 16
+infer_lr = 1e-3 # 1e-3 for single seq
+infer_iters = 1000
 
-# out_am_seq = train_amortized(model, None, None, None, K, num_samples_prior, 
-#                          num_samples, infer_iters, infer_lr, print_every, 
-#                          old_param=False, data_file='data/lv/dt0-2/exp01_dense_train.pt',
-#                          test_name=test_name, run_name='amortized_attn')
+out_am_seq = train_amortized(model, None, None, None, K, num_samples_prior, 
+                         num_samples, infer_iters, infer_lr, print_every, 
+                         old_param=False, data_file='data/lv/dt0-2/exp01_dense_train.pt',
+                         test_name=test_name, run_name='amortized_attn')
+
+# refined
+import dill
+import time
+out_am_seq = torch.load('{}/out_amortized_attn.pt'.format(save_dir), 
+                    map_location=device, pickle_module=dill)
+
+from architectures.GMVI_LC_Attention_v2 import train_refine
+
+start = time.time()
+q_x = copy.deepcopy(out_am_seq['q_x'])
+prior_features, obs_features = get_encoder_input(model, theta, y,
+                                                 num_samples=num_samples_prior,
+                                                 return_samples=True)
+q_x.encode(obs_features, y_idx, theta=prior_features)
+
+end = time.time()
+print(end-start)
+
+infer_lr = 1.
+infer_iters= 500
+print_every = 50
+out_refined = train_refine(q_x, device, model, infer_lr, infer_iters, y_dict, 
+                 num_samples, seed=seed, print_every=print_every, 
+                 nat_grad=True, lr_decay_factor=1., normalize_grads=True, 
+                 train_mode=False, test_name=test_name, run_name=f'refined_attn_vd')
+
+print(end-start)
+
 
 ### Archer
-from architectures.GMVI_Archer import train_amortized
-infer_lr = 1e-3
-infer_iters = 8192
-num_samples = 128
+# from architectures.GMVI_Archer import train_amortized
+# infer_lr = 1e-3
+# infer_iters = 8192
+# num_samples = 128
 
-out_am = train_amortized(model, None, None, None, num_samples, infer_iters, 
-                         infer_lr, print_every, lds=False, 
-                         data_file='data/lv/dt0-2/exp01_dense_train.pt',
-                         test_name=test_name, run_name='archer_non_lds')
+# out_am = train_amortized(model, None, None, None, num_samples, infer_iters, 
+#                          infer_lr, print_every, lds=False, 
+#                          data_file='data/lv/dt0-2/exp01_dense_train.pt',
+#                          test_name=test_name, run_name='archer_non_lds')
 
-from architectures.GMVI_Archer import train_amortized
-infer_lr = 1e-3
-infer_iters = 8192
-num_samples = 128
+# from architectures.GMVI_Archer import train_amortized
+# infer_lr = 1e-3
+# infer_iters = 8192
+# num_samples = 128
 
-out_am = train_amortized(model, None, None, None, num_samples, infer_iters, 
-                         infer_lr, print_every, lds=True, 
-                         data_file='data/lv/dt0-2/exp01_dense_train.pt',
-                         test_name=test_name, run_name='archer_lds')
-
-### Amortized refinement
-# import dill
-# out_am = torch.load('{}/out_amortized_attn.pt'.format(save_dir), 
-#                     map_location=device, pickle_module=dill)
-
-# from architectures.GMVI_LC_Attention import train_refine
-
-# q_x = copy.deepcopy(out_am['q_x'])
-# prior_features, obs_features = get_encoder_input(model, theta, y,
-#                                                  num_samples=num_samples_prior,
-#                                                  return_samples=True)
-# q_x.encode(obs_features, y_idx, theta=prior_features)
-
-# infer_lr = 1.
-# out_refined = train_refine(q_x, device, model, infer_lr, infer_iters, y_dict, 
-#                  num_samples, seed=seed, print_every=print_every, 
-#                  nat_grad=True, lr_decay_factor=1., normalize_grads=True, 
-#                  train_mode=False, test_name=test_name, run_name='refined_attn')
+# out_am = train_amortized(model, None, None, None, num_samples, infer_iters, 
+#                          infer_lr, print_every, lds=True, 
+#                          data_file='data/lv/dt0-2/exp01_dense_train.pt',
+#                          test_name=test_name, run_name='archer_lds')

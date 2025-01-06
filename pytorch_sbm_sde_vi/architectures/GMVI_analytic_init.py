@@ -385,14 +385,15 @@ def infer_theta(model, y, y_idx, num_samples_prior, num_samples, infer_iters,
 
         loss, _, _, seq_loss = calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None)
         if variational is not None:
-#             if jt < 1000:
-#                 scaling_factor = 1
-#             elif jt < 2000:
-#                 steps_in = jt-1000
-#                 scaling_factor = (1-steps_in/1000) + (steps_in/1000) * y.shape[0] # start at 1, move to batch size
-#             else:
-#                 scaling_factor = y.shape[0]
-            theta_kl_loss = D.kl.kl_divergence(q_theta_base, p_theta_base).sum()#/scaling_factor#/y.shape[0]
+            anneal_steps = 100
+            if jt < anneal_steps:
+                scaling_factor = 1
+            elif jt < 2 * anneal_steps:
+                steps_in = jt - anneal_steps
+                scaling_factor = (1-steps_in/50) + (steps_in/50) * y.shape[0] # start at 1, move to batch size
+            else:
+                scaling_factor = y.shape[0]
+            theta_kl_loss = D.kl.kl_divergence(q_theta_base, p_theta_base).sum()/scaling_factor
             loss = loss + theta_kl_loss
         loss_hist.append(loss.item())
 
@@ -445,6 +446,7 @@ def infer_theta(model, y, y_idx, num_samples_prior, num_samples, infer_iters,
             q_x.info = q_x.info.detach().requires_grad_()
             q_x.chol_diag = q_x.chol_diag.detach().requires_grad_()
             q_x.chol_off = q_x.chol_off.detach().requires_grad_()
+            q_x_init = copy.deepcopy(q_x)
         elif jt == 0:
             q_x_init = copy.deepcopy(q_x)
 

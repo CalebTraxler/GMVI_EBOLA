@@ -166,8 +166,6 @@ def get_prior_features(model, theta, num_samples, return_samples=False):
     state_dim, T = model.state_dim, model.N
     theta_tmp = (theta * torch.ones((num_samples, 1, 1), device=device)).reshape((-1, param_dim)) # (num_samples * batch_size, param_dim)
     x = model.sample(num_samples * batch_size, theta_tmp)[0].reshape((num_samples, batch_size, T, state_dim)) # (num_samples, batch_size, T, D)
-    if hasattr(model, 'param_names'):
-        x = model.transform[0].inv(x)
     if model.weight_obs.ndim > 2: # (B x num_samples, num_obs, 4, 3)
         model.weight_obs = model.weight_obs.reshape((num_samples, batch_size) + model.weight_obs.shape[-3:]).mean(0)
 
@@ -193,8 +191,6 @@ def get_obs_features(y, theta, model):
     else:
         sigma_obs = model.get_obs_sd(theta).reshape((-1, 1, 1)) * y  # (batch_size, num_obs, obs_dim)
     assert sigma_obs.shape == (batch_size, num_obs, obs_dim)
-    if hasattr(model, 'param_names'):
-        return (model.transform[0].inv(y), 10 * sigma_obs, model.weight_obs) # (y, sigma_y)
     return (y, sigma_obs, model.weight_obs) # (y, sigma_y)
 
 # Get neural network encoder input: prior features, obs features
@@ -247,6 +243,9 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
         # obs_features: (y, sigma_y)
         q_x.encode(obs_features, y_idx, theta=prior_features, debug_mode=debug_mode)
 
+    if hasattr(q_x, 'lambda_diag_skip'):
+        del q_x.lambda_diag_skip
+        del q_x.lambda_off_skip
     # Save initial state of q(x)
     if copy_init:
         q_x_init = copy.deepcopy(q_x)
@@ -356,6 +355,9 @@ def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, 
     else:
         print('Skipped encode')
 
+    if hasattr(q_x, 'lambda_diag_skip'):
+        del q_x.lambda_diag_skip
+        del q_x.lambda_off_skip
     # Save initial state of q(x)
     if copy_init:
         q_x_init = copy.deepcopy(q_x)
@@ -471,7 +473,7 @@ def calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None, min_x=None, m
     # Compute negative ELBO loss
     loss = - log_p_x.mean() - log_p_y.mean() - log_abs_det_jac_x.mean() - entropy_x.mean()
     seq_loss = - log_p_x.mean(0) - log_p_y.mean(0) - log_abs_det_jac_x.mean(0) - entropy_x
-    #print(log_p_x.mean(), log_p_y.mean(), log_abs_det_jac_x.mean(), entropy_x.mean())
+    #print(log_p_x.mean().item(), log_p_y.mean().item(), log_abs_det_jac_x.mean().item(), entropy_x.mean().item())
 
     return loss, nat_params, mean_params, seq_loss
 
@@ -521,7 +523,8 @@ def sample_post(q_x, num_samples, batch_size, model):
     return x.reshape((num_samples, batch_size, model.N, model.state_dim))
 
 def plot_states_post(x_list, T, dt, y, t_y, labels=None, alg_list=None,
-                     title=None, state_dim=1, colors=None, lidx=0, gt=None, ridx=None):
+                     title=None, state_dim=1, colors=None, lidx=0, gt=None, ridx=None,
+                     log=False):
     # algs: 0 - Old architecture, 1 - ADVI, 2 - Kalman smoother
     if alg_list is None:
         alg_list = [1] * len(x_list)
@@ -556,6 +559,8 @@ def plot_states_post(x_list, T, dt, y, t_y, labels=None, alg_list=None,
         if x is not None:
             ax.plot(times.cpu(), gt[:, i].cpu(), linestyle='dashed', label='gt')
         ax.legend()
+        if log:
+            ax.set_yscale('log')
         if i == 0 and title:
             ax.set_title(title)
     ax.set_xlabel('hour')

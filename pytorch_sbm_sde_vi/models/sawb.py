@@ -5,7 +5,8 @@ from torch import distributions as D
 from models import Model
 from semi_amortized_utils import *
 #from advi_natgrad import IdentityTransform
-#from TruncatedNormal import *
+from TruncatedNormal import *
+from transform import ScaledSoftplusTransform
 
 def arrhenius_temp_dep(parameter, temp, Ea, TEMP_REF) -> torch.Tensor:
     '''
@@ -29,7 +30,7 @@ class SAWB(Model):
         self.obs_CO2 = obs_CO2
         obs_dim = 5 if self.obs_CO2 else 4
 #         transform = [D.transforms.ComposeTransform([])] if diffusion_type == 'SS' else [D.transforms.ComposeTransform([])]
-        transform = [D.transforms.SoftplusTransform()]# if diffusion_type == 'SS' else [D.transforms.ComposeTransform([])]
+        transform = [ScaledSoftplusTransform(1e3)]# if diffusion_type == 'SS' else [D.transforms.ComposeTransform([])]
         super().__init__(T, dt, state_dim=4, obs_dim=obs_dim, transform=transform,
                          p_x0=p_x0, p_theta=p_theta, fix_obs_scale=fix_obs_scale)
 
@@ -152,13 +153,14 @@ class SAWB(Model):
             loc = x_prev + alpha*self.dt
             scale = torch.sqrt(beta*self.dt)
             #print(loc.shape, scale.shape)
-            x_base = D.normal.Normal(loc=loc *10, scale=scale *10)
-            x_dist = x_base#D.transformed_distribution.TransformedDistribution(x_base, self.transform)
+            if loc.isnan().any() or scale.isnan().any():
+                return None
+            x_dist = TruncatedNormal(loc=loc, scale=scale,a=1e-3,b=1e3)
             #print(t)
             if det:
                 x_prev = loc
             else:
-                x_prev = x_dist.sample().to(self.device)/10
+                x_prev = x_dist.sample().to(self.device)
             x[:, t, :] = x_prev
         out.append(x) # (batch_size, T, state_dim)
 

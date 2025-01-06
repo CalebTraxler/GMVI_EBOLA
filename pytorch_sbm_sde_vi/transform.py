@@ -1,6 +1,7 @@
 import torch
 from torch import nn
 from torch.nn import functional as F
+from torch import distributions as D
 
 class Transform(nn.Module): # constrained -> unconstrained
     def __init__(self):
@@ -22,6 +23,22 @@ class ExpTransform(Transform):
 
     def inv(self, y):
         return x.log()
+
+class ScaledSoftplusTransform(Transform):
+    def __init__(self, scale=1):
+        super().__init__()
+        self.base_trans = D.transforms.SoftplusTransform()
+        self.scale = scale
+
+    def forward(self, x):
+        return self.base_trans(x * self.scale)/self.scale
+
+    def inv(self, y):
+        return self.base_trans.inv(y * self.scale)/self.scale
+
+    def log_abs_det_jacobian(self, x, y):
+        return self.base_trans.log_abs_det_jacobian(x * self.scale, y * self.scale)
+
 
 class SoftplusTransform(Transform):
     def __init__(self, threshold=20, loc=0):

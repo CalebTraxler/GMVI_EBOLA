@@ -35,7 +35,7 @@ model.p_x0 = torch.load(x0_file, map_location=device)
 
 # Create directories for running experiments
 init_file = None
-test_name = 'exp02_LVSparse'
+test_name = 'exp02_LVSparse_wt'
 save_dir = os.path.join('results', 'sim', test_name)
 if not os.path.exists(save_dir):
     os.makedirs(save_dir)
@@ -54,32 +54,22 @@ batch_size = theta.shape[0]
 
 
 ### Amortized refinement
-print ('argument list', sys.argv)
-
-# pull a subset of the test batch
-batch_size = 128
-i = int(sys.argv[1])
-start = i * batch_size
-end = (i+1) * batch_size
-theta = theta[start:end]
-y = y[start:end]
-y_idx= y_idx[start:end]
-y_dict = {'theta': theta,
-          'y': y,
-          'y_idx': y_idx}
-
-
 import dill
-out_am = torch.load('{}/out_amortized_testattn_lambda.pt'.format(save_dir), 
+import time
+out_am_seq = torch.load('{}/out_semiamortized_attn.pt'.format(save_dir), 
                     map_location=device, pickle_module=dill)
 
 from architectures.GMVI_LC_Attention_v2 import train_refine
 
-q_x = copy.deepcopy(out_am['q_x'])
+start = time.time()
+q_x = copy.deepcopy(out_am_seq['q_x'])
 prior_features, obs_features = get_encoder_input(model, theta, y,
                                                  num_samples=num_samples_prior,
                                                  return_samples=True)
 q_x.encode(obs_features, y_idx, theta=prior_features)
+
+end = time.time()
+print(end-start)
 
 infer_lr = 1.
 infer_iters= 500
@@ -87,4 +77,6 @@ print_every = 50
 out_refined = train_refine(q_x, device, model, infer_lr, infer_iters, y_dict, 
                  num_samples, seed=seed, print_every=print_every, 
                  nat_grad=True, lr_decay_factor=1., normalize_grads=True, 
-                 train_mode=False, test_name=test_name, run_name=f'refined_attn_v2_{i}')
+                 train_mode=False, test_name=test_name, run_name=f'refined_semiam_attn')
+
+print(end-start)

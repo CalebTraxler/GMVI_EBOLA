@@ -88,14 +88,14 @@ class GaussMarkovArcher(GaussMarkovRegParam):
             lambda_diag_prior = torch.zeros_like(chol_diag_obs_out) + ATQA
 
             # add in observation contribution
-            chol_diag_obs = self.arg_transforms['chol_diag'](chol_diag_obs_out)
-            lambda_diag_obs = chol_diag_obs.matmul(chol_diag_obs.mT)
+            lambda_diag_obs = (chol_diag_obs_out).exp().tril().triu()
+            self.lambda_diag_obs = lambda_diag_obs.detach()
             
             lambda_diag = lambda_diag_prior + lambda_diag_obs
             chol_diag, chol_off = self.nat_to_unc(lambda_diag, lambda_off)
 
             batched_block_trid_matmul = torch.vmap(block_trid_matmul)
-            eta = batched_block_trid_matmul(lambda_diag_prior, lambda_off, mu)
+            eta = batched_block_trid_matmul(lambda_diag_obs, torch.zeros_like(lambda_off), mu)
             new_mu = self.mu_from_nat(self.arg_transforms['chol_diag'](chol_diag), chol_off, eta)
             self.mu, self.chol_diag, self.chol_off = new_mu, chol_diag + 0., chol_off + 0.
         else:
@@ -178,8 +178,6 @@ def train_amortized(model, theta, y, y_idx, num_samples, infer_iters, infer_lr, 
         loaded = torch.load(init_file)
         q_x = loaded['q_x']
         optim_state = loaded.get('optim')
-        if type(q_x.chol_diag_prior_vals) is torch.Tensor:
-            q_x.chol_diag_prior_vals = torch.nn.Parameter(q_x.chol_diag_prior_vals)
 
     q_x_init = copy.deepcopy(q_x)
     q_x_init.encode(y)

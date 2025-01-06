@@ -162,7 +162,7 @@ class SCON(Model):
         #print(x.shape, weight_beta.shape, bias_beta.shape)
         beta = torch.matmul(weight_beta, x.unsqueeze(-1)).squeeze(-1) + bias_beta
         #return torch.clamp(beta, min=1e-6, max=None)
-        return straight_through(torch.clamp, beta, min=1e-6, max=None)
+        return straight_through(torch.clamp, beta, min=1e-8, max=None)
 
     def get_obs_sd(self, theta):
         return torch.tensor(self.obs_error_scale).to(self.device)

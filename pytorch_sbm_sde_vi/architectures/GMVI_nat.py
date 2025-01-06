@@ -227,6 +227,9 @@ class GaussMarkovNatParam(ADVI):
 
     def forward(self, batch_size, min_val=None, max_val=None):
         nat_params = self.nat_params()                       # (batch_size, T, D), (batch_size, T, D, D), (batch_size, T - 1, D, D)
+        if hasattr(self, 'lambda_diag_skip'):
+            nat_params = (nat_params[0], self.lambda_diag_skip, self.lambda_off_skip)
+
         mean_params, mean_params1, entropy = self.expectations(nat_params) # ((batch_size, T, D), (batch_size, T, D, D), (batch_size, T - 1, D, D)), (batch_size, )
         marginal_samples, samples, log_abs_det_jacobian = self.rsample((mean_params, mean_params1), batch_size, min_val=min_val, max_val=max_val) # (num_samples, batch_size, T, D), (num_samples, batch_size)
         if samples is None:

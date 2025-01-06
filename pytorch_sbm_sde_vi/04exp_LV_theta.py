@@ -26,16 +26,12 @@ model.p_x0 = torch.load(x0_file, map_location=device)
 seed=4700
 torch.manual_seed(seed)
 np.random.seed(seed)
-
-# sample the generative parameter and fix the observation model
-theta = model.sample(1, theta=None)[0]
-theta[:,-1] = 0.2
-theta = torch.tile(theta, (batch_size, 1))
-
-obs_idx = torch.ones((batch_size, model.N), dtype=bool, device=device)
-x, y, y_idx = model.sample(batch_size, theta=theta,
-                           obs_rate=5.,
-                           reject_fn = lambda x: x.min() < 2.)
+data_file = '{}/exp04_theta_test.pt'.format(load_dir)
+theta, x, y, y_idx = torch.load(data_file)
+y_dict = {'theta': theta,
+          'y': y,
+          'y_idx': y_idx}
+batch_size = theta.shape[0]
 
 exp_name = '04exp_theta'
 
@@ -45,66 +41,40 @@ save_dir = os.path.join('results', 'sim', test_name)
 if not os.path.exists(save_dir):
     os.makedirs(save_dir)
 
-
 mask = torch.tensor([False, False, False, True])
 fix_theta = (mask, theta[0][mask])
-fix_theta
 
 from architectures.GMVI_analytic_init import infer_theta
 
 num_samples_prior = 256
 num_samples = 128
 
-infer_iters = 1000
-infer_lr = 1e-2
+infer_iters = 200
+infer_lr = 1e-1
 print_every = 5
-inner_infer_iters = 10
+inner_infer_iters = 100
 inner_infer_lr = 1e-1
 
-#out_var = infer_theta(model, y, y_idx, num_samples_prior, num_samples, infer_iters,
-#                      infer_lr, print_every, inner_infer_iters, inner_infer_lr,
-#                      inner_infer_iters_init=100, lr_decay_factor=1.,
-#                      variational="fullrank", fix_theta=fix_theta,
-#                      nat_grad=True, normalize_grads=True,
-#                      test_name=test_name, run_name='theta_fullrank_2x1')
-
-#infer_lr = 1e-1
-#inner_infer_lr = 1e-1
-#out_var = infer_theta(model, y, y_idx, num_samples_prior, num_samples, infer_iters,
-#                      infer_lr, print_every, inner_infer_iters, inner_infer_lr,
-#                      inner_infer_iters_init=100, lr_decay_factor=1.,
-#                      variational="fullrank", fix_theta=fix_theta,
-#                      nat_grad=True, normalize_grads=True,
-#                      test_name=test_name, run_name='theta_fullrank_1x1')
-
-
-# infer_lr = 1e-2
-# inner_infer_lr = 1e-2
-# out_var = infer_theta(model, y, y_idx, num_samples_prior, num_samples, infer_iters,
-#                       infer_lr, print_every, inner_infer_iters, inner_infer_lr,
-#                       inner_infer_iters_init=100, lr_decay_factor=1.,
-#                       variational="fullrank", fix_theta=fix_theta,
-#                       nat_grad=True, normalize_grads=True,
-#                       test_name=test_name, run_name='theta_fullrank_2x2')
-
-# infer_iters = 5000
-# infer_lr = 1e-1
-# inner_infer_lr = 1e-1 # finally, should check if inner = 1. helps anything
-
-# out_var = infer_theta(model, y, y_idx, num_samples_prior, num_samples, infer_iters,
-#                      infer_lr, print_every, inner_infer_iters, inner_infer_lr,
-#                      inner_infer_iters_init=100, lr_decay_factor=10.,
-#                      variational="fullrank", fix_theta=fix_theta,
-#                      nat_grad=True, normalize_grads=True,
-#                      test_name=test_name, run_name='theta_fullrank_0x1_long')
-
-infer_iters = 2000
-infer_lr = 1e-1
-inner_infer_lr = 1e-1 # finally, should check if inner = 1. helps anything
-
-out_var = infer_theta(model, y, y_idx, num_samples_prior, num_samples, infer_iters,
-                     infer_lr, print_every, inner_infer_iters, inner_infer_lr,
-                     inner_infer_iters_init=100, lr_decay_factor=1.,
+batch_size = 128
+out_var = infer_theta(model, y[:batch_size], y_idx[:batch_size], num_samples_prior, num_samples, infer_iters,
+                     infer_lr, print_every, inner_infer_iters, inner_infer_lr, 
+                     inner_infer_iters_init=None, lr_decay_factor=1., 
                      variational="fullrank", fix_theta=fix_theta,
-                     nat_grad=True, normalize_grads=True,
-                     test_name=test_name, run_name='theta_fullrank_0x1_annealslower')
+                     nat_grad=True, normalize_grads=True, retain_optim=False, #retain_optim=True
+                     test_name=test_name, run_name='theta_fullrank_1x1x100_anneal_rds128')
+
+
+# infer_iters = 200
+# infer_lr = 1e-2
+# print_every = 5
+# inner_infer_iters = 100
+# inner_infer_lr = 1e-2
+
+# batch_size = 128
+# out_var = infer_theta(model, y[:batch_size], y_idx[:batch_size], num_samples_prior, num_samples, infer_iters,
+#                      infer_lr, print_every, inner_infer_iters, inner_infer_lr, 
+#                      inner_infer_iters_init=None, lr_decay_factor=1., 
+#                      variational="fullrank", fix_theta=fix_theta, automatic=True,
+#                      optimize_natparams=False, optimize_mu=True, 
+#                      nat_grad=False, normalize_grads=False, retain_optim=False,
+#                      test_name=test_name, run_name='theta_fullrank_bamler')

@@ -137,6 +137,7 @@ class GaussMarkovCholeskyA(GaussMarkovNatParam):
         if obs_idx.dtype is torch.bool:
             mask = obs_idx.unsqueeze(-1).unsqueeze(-1)
             lambda_diag_obs = torch.where(mask, lambda_diag_obs, torch.zeros_like(lambda_diag_obs))
+#             lambda_diag_post = lambda_diag_post + 0.1 * lambda_diag_obs # Heuristic SAWB fix
             lambda_diag_post = lambda_diag_post + lambda_diag_obs
             row_idx = None
         else:
@@ -156,10 +157,15 @@ class GaussMarkovCholeskyA(GaussMarkovNatParam):
         y, sigma_obs, weight_obs = data
         _, _, prior_samples = theta # (M, T, D)
 
+#         assert not y.isnan().any() for debugging
+#         assert not prior_samples.isnan().any() for debugging
         # begin new 
         mu = self.encode_mu(y, obs_idx, prior_samples) # B x T x D
+#         assert not mu.isnan().any() for debugging
 
         lambda_diag_post, lambda_off_post = self.encode_lambda(prior_samples, mu, sigma_obs, weight_obs, obs_idx)
+
+#         self.lambda_diag_skip, self.lambda_off_skip = -1/2 * lambda_diag_post.tril(), -1/2 * lambda_off_post # Heuristic SAWB fix
 
         batched_block_trid_matmul = torch.vmap(block_trid_matmul)
         self.info = batched_block_trid_matmul(lambda_diag_post, lambda_off_post, mu) # (T, D)
@@ -185,52 +191,14 @@ class GaussMarkovCholeskyA(GaussMarkovNatParam):
         if not train_mode:
             self.chol_diag = self.chol_diag.detach().requires_grad_()
             self.chol_off = self.chol_off.detach().requires_grad_()
-        
-def get_cov_clusters(model, theta, num_samples, K):
-    _, cov_pair_prior = get_prior_features(model, theta, num_samples)
-    cov_diag_prior = torch.cat((cov_pair_prior[:, :, :model.state_dim, :model.state_dim],
-                                cov_pair_prior[:, -1, model.state_dim:, model.state_dim:].unsqueeze(-3)), dim=-3)
-    cov_off_prior = cov_pair_prior[:, :, model.state_dim:, :model.state_dim]
-    lambda_diag_prior, lambda_off_prior = block_trid_inv(cov_diag_prior, cov_off_prior)
-
-    # get centroids
-    data = lambda_diag_prior.reshape(-1, model.state_dim ** 2)
-    centroids = kmeans(data.cpu(), K)[0]
-    
-    # get off-diagonal initialization
-    chol_off = GaussMarkovNatParam(None).nat_to_unc(lambda_diag_prior, lambda_off_prior)[1]
-    return torch.tensor(centroids.reshape(K, model.state_dim, model.state_dim)).to(theta.device), chol_off.mean(0).mean(0)
-
 
 def initialize_network(model, theta, num_samples, K, timestep_classification=False, old_param=False):
-    centroids, off = get_cov_clusters(model, theta, num_samples, K) # 1000, 16
-    centroids = torch.linalg.cholesky(centroids) 
-    centroids = LowerCholeskyTransform(SoftplusTransform()).inv(centroids)
-
-#     net_prior_arch = {'n_layers': 3, #3,
-#                       'n_in': model.state_dim + model.state_dim**2, #(y_t, )
-#                       'n_units': 128, #128,
-#                       'connection_type': 'residual',
-#                       'activation': 'gelu',
-#                       'batch_norm': False,
-#                       'layer_norm': True,
-#                       'weight_norm': False,
-#                       'dropout': False}
+    hidden_dim = 128 # 64 for SAWB? 128 for others?
     
-#     net_obs_arch = {'n_layers': 3,
-#                     'n_in': 2 * model.state_dim,
-#                     'n_units': 128,
-#                     'connection_type': 'residual',
-#                     'activation': 'gelu',
-#                     'batch_norm': False,
-#                     'layer_norm': True,
-#                     'weight_norm': False,
-#                     'dropout': False}
-
     # all conv
     net_query_arch = {'n_layers': 3, # was 2 for the previous run 
                     'n_in': model.state_dim,
-                    'n_units': 128,
+                    'n_units': hidden_dim,
                     'connection_type': 'sequential',
                     'activation': 'gelu',
                     'batch_norm': False,
@@ -242,7 +210,7 @@ def initialize_network(model, theta, num_samples, K, timestep_classification=Fal
 
     net_key_arch = {'n_layers': 3, 
                     'n_in': model.state_dim,
-                    'n_units': 128,
+                    'n_units': hidden_dim,
                     'connection_type': 'sequential',
                     'activation': 'gelu',
                     'batch_norm': False,
@@ -252,22 +220,14 @@ def initialize_network(model, theta, num_samples, K, timestep_classification=Fal
 #                     'conv': True,
 #                     'filter_size': 7}
 
-    net_attn_arch = {'dim': 128,
+    net_attn_arch = {'dim': hidden_dim,
                     'timestep_classification': False}
     
     net_arch = {'net_query': net_query_arch,
                 'net_key': net_key_arch,
                 'xattention': net_attn_arch}
-#                'net_prior': net_prior_arch,
-#                'net_obs': net_obs_arch}
 
-    if old_param:
-        chol_off_prior_vals = off/2
-    else:
-#         chol_off_prior_vals = torch.tensor([-2., -2., -2.])
-        chol_off_prior_vals = torch.tensor([-10., -10.])
-    net_init = {'chol_diag_prior_vals': centroids,
-                'chol_off_prior_vals': chol_off_prior_vals} # arbitrarily reduce the amount of correlation to prevent "not PSD"
+    net_init = {}
     
     return GaussMarkovCholeskyA(model.N, model.state_dim, 
                                   K=K, transform=model.transform, 
@@ -282,7 +242,10 @@ def train_amortized(model, theta, y, y_idx, K, num_samples_prior,
 
     if data_file is not None:
         dataset = TensorDataset(*torch.load(data_file))
-        dataloader = DataLoader(dataset, batch_size=128, shuffle=False)
+        if hasattr(model, 'param_names'):
+            dataloader = DataLoader(dataset, batch_size=64, shuffle=False)
+        else:
+            dataloader = DataLoader(dataset, batch_size=128, shuffle=False)
         theta, _, y, y_idx = next(iter(dataloader))
         iterator = iter(dataloader)
         batches_left = len(iterator)
@@ -307,7 +270,6 @@ def train_amortized(model, theta, y, y_idx, K, num_samples_prior,
         q_x.lambda_override = lambda_override
 
     q_x_init = copy.deepcopy(q_x)
-    q_x_init.encode(obs_features, y_idx, theta=prior_features)
 
     optimizer = optim.Adam(q_x.parameters(), lr=infer_lr)
     if optim_state is not None:
@@ -352,7 +314,6 @@ def train_amortized(model, theta, y, y_idx, K, num_samples_prior,
             pbar.write('Iterative refinement {} loss: {}'.format(jt, loss))
 
         if jt < infer_iters:
-            # Backward and step
             loss.backward()
             optimizer.step()
 
@@ -360,9 +321,9 @@ def train_amortized(model, theta, y, y_idx, K, num_samples_prior,
 
     print('Inference successful - final loss:', loss.item())
     # allows for deepcopying
-    q_x.info = q_x.info.detach().requires_grad_()
-    q_x.chol_diag = q_x.chol_diag.detach().requires_grad_()
-    q_x.chol_off = q_x.chol_off.detach().requires_grad_()
+#     q_x.info = q_x.info.detach().requires_grad_()
+#     q_x.chol_diag = q_x.chol_diag.detach().requires_grad_()
+#     q_x.chol_off = q_x.chol_off.detach().requires_grad_()
 
     out = {'q_x': q_x,
            'q_x_init': q_x_init,
@@ -729,7 +690,7 @@ def infer_theta(q_x, model, y, y_idx, num_samples_prior, num_samples, infer_iter
             break
 
         if variational is not None:
-            anneal_steps = 50
+            anneal_steps = 100
             if jt < anneal_steps:
                 scaling_factor = 1
             elif jt < 2 * anneal_steps:
