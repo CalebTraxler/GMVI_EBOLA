@@ -196,17 +196,15 @@ def initialize_network(model, theta, num_samples, K, timestep_classification=Fal
     hidden_dim = 128 # 64 for SAWB? 128 for others?
     
     # all conv
-    net_query_arch = {'n_layers': 3, # was 2 for the previous run 
+    net_query_arch = {'n_layers': 3,
                     'n_in': model.state_dim,
                     'n_units': hidden_dim,
                     'connection_type': 'sequential',
                     'activation': 'gelu',
                     'batch_norm': False,
-                    'layer_norm': True, # TRUE
+                    'layer_norm': True,
                     'weight_norm': False,
                     'dropout': False}
-#                     'conv': True, # was off for other methods. Need to turn off.
-#                     'filter_size': 7}
 
     net_key_arch = {'n_layers': 3, 
                     'n_in': model.state_dim,
@@ -214,11 +212,9 @@ def initialize_network(model, theta, num_samples, K, timestep_classification=Fal
                     'connection_type': 'sequential',
                     'activation': 'gelu',
                     'batch_norm': False,
-                    'layer_norm': True, # TRUE
+                    'layer_norm': True,
                     'weight_norm': False,
                     'dropout': False}
-#                     'conv': True,
-#                     'filter_size': 7}
 
     net_attn_arch = {'dim': hidden_dim,
                     'timestep_classification': False}
@@ -695,7 +691,7 @@ def infer_theta(q_x, model, y, y_idx, num_samples_prior, num_samples, infer_iter
                 scaling_factor = 1
             elif jt < 2 * anneal_steps:
                 steps_in = jt - anneal_steps
-                scaling_factor = (1-steps_in/50) + (steps_in/50) * y.shape[0] # start at 1, move to batch size
+                scaling_factor = (1-steps_in/anneal_steps) + (steps_in/anneal_steps) * y.shape[0] # start at 1, move to batch size
             else:
                 scaling_factor = y.shape[0]
             theta_kl_loss = D.kl.kl_divergence(q_theta_base, p_theta_base).sum()/scaling_factor

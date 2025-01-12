@@ -36,7 +36,7 @@ batch_size = theta.shape[0]
 exp_name = '04exp_theta'
 
 init_file = None
-test_name = os.path.join('LotkaVolterra', exp_name)
+test_name = 'exp04_LVTheta'
 save_dir = os.path.join('results', 'sim', test_name)
 if not os.path.exists(save_dir):
     os.makedirs(save_dir)
@@ -64,17 +64,17 @@ out_var = infer_theta(model, y[:batch_size], y_idx[:batch_size], num_samples_pri
                      test_name=test_name, run_name='theta_fullrank_1x1x100_anneal_rds128')
 
 
-# infer_iters = 200
-# infer_lr = 1e-2
-# print_every = 5
-# inner_infer_iters = 100
-# inner_infer_lr = 1e-2
+infer_iters = 200
+infer_lr = 1e-2
+print_every = 5
+inner_infer_iters = 100
+inner_infer_lr = 1e-2
 
-# batch_size = 128
-# out_var = infer_theta(model, y[:batch_size], y_idx[:batch_size], num_samples_prior, num_samples, infer_iters,
-#                      infer_lr, print_every, inner_infer_iters, inner_infer_lr, 
-#                      inner_infer_iters_init=None, lr_decay_factor=1., 
-#                      variational="fullrank", fix_theta=fix_theta, automatic=True,
-#                      optimize_natparams=False, optimize_mu=True, 
-#                      nat_grad=False, normalize_grads=False, retain_optim=False,
-#                      test_name=test_name, run_name='theta_fullrank_bamler')
+batch_size = 128
+out_var = infer_theta(model, y[:batch_size], y_idx[:batch_size], num_samples_prior, num_samples, infer_iters,
+                     infer_lr, print_every, inner_infer_iters, inner_infer_lr, 
+                     inner_infer_iters_init=None, lr_decay_factor=1., 
+                     variational="fullrank", fix_theta=fix_theta, automatic=True,
+                     optimize_natparams=False, optimize_mu=True, 
+                     nat_grad=False, normalize_grads=False, retain_optim=False,
+                     test_name=test_name, run_name='theta_fullrank_bamler')

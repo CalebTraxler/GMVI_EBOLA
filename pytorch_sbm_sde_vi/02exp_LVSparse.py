@@ -20,7 +20,7 @@ model = LotkaVolterra(T, dt, fix_obs_scale=fix_obs_scale, min_val=c)
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
 seed = 47
 num_samples_prior = 256
-infer_iters = 100 # 500
+infer_iters = 500
 print_every = 50
 num_samples = 128
 
@@ -51,43 +51,43 @@ y_dict = {'theta': theta,
 batch_size = theta.shape[0]
 
 ### nat grad
-# infer_lr = 1e-4 * batch_size
-# out_nat = train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
-#                          seed=seed, print_every=print_every, nat_grad=True,
-#                          num_samples_prior=num_samples_prior, init_file=init_file,
-#                          normalize_grads=False, test_name=test_name, run_name='natgrad_short')
+infer_lr = 1e-4 * batch_size
+out_nat = train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
+                         seed=seed, print_every=print_every, nat_grad=True,
+                         num_samples_prior=num_samples_prior, init_file=init_file,
+                         normalize_grads=False, test_name=test_name, run_name='natgrad')
 
 # # ### nat normalized
-# infer_lr = 1e-1
-# out_nat = train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
-#                          seed=seed, print_every=print_every, nat_grad=True,
-#                          num_samples_prior=num_samples_prior, init_file=init_file,
-#                          normalize_grads=True, test_name=test_name, run_name='natgrad_normalized_short')
+infer_lr = 1e-1
+out_nat = train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
+                         seed=seed, print_every=print_every, nat_grad=True,
+                         num_samples_prior=num_samples_prior, init_file=init_file,
+                         normalize_grads=True, test_name=test_name, run_name='natgrad_normalized')
 
 # # ### Bamler & Mandt
-# infer_lr = 1e-2
-# out_adam_chol_mu = train_analytic(
-#     device, model, infer_lr, infer_iters, y_dict, num_samples,
-#     seed=seed, print_every=print_every, nat_grad=False, 
-#     optimize_natparams=False, optimize_mu=True,
-#     num_samples_prior=num_samples_prior, init_file=init_file, automatic=True,
-#     test_name=test_name, run_name='adam_chol_mu_e2_short')
+infer_lr = 1e-2
+out_adam_chol_mu = train_analytic(
+    device, model, infer_lr, infer_iters, y_dict, num_samples,
+    seed=seed, print_every=print_every, nat_grad=False, 
+    optimize_natparams=False, optimize_mu=True,
+    num_samples_prior=num_samples_prior, init_file=init_file, automatic=True,
+    test_name=test_name, run_name='adam_chol_mu_e2')
 
 # ### attention amortized
-# from architectures.GMVI_LC_Attention_v2 import train_amortized
-# K = 16
-# infer_lr = 1e-3 # 1e-3 for single seq
-# infer_iters = 1000
+from architectures.GMVI_LC_Attention_v2 import train_amortized
+K = 16
+infer_lr = 1e-3 # 1e-3 for single seq
+infer_iters = 1000
 
-# out_am_seq = train_amortized(model, None, None, None, K, num_samples_prior, 
-#                          num_samples, infer_iters, infer_lr, print_every, 
-#                          old_param=True, data_file='{}/exp02_sparse_train.pt'.format(load_dir),
-#                          test_name=test_name, run_name='amortized_testattn_lambda_stabler_properscaling')
+out_am_seq = train_amortized(model, None, None, None, K, num_samples_prior, 
+                         num_samples, infer_iters, infer_lr, print_every, 
+                         old_param=True, data_file='{}/exp02_sparse_train.pt'.format(load_dir),
+                         test_name=test_name, run_name='amortized_attn')
 
 # Refined
 import dill
 import time
-out_am_seq = torch.load('{}/out_amortized_testattn_lambda_stabler_properscaling.pt'.format(save_dir), 
+out_am_seq = torch.load('{}/out_amortized_attn.pt'.format(save_dir), 
                     map_location=device, pickle_module=dill)
 
 from architectures.GMVI_LC_Attention_v2 import train_refine
@@ -103,12 +103,12 @@ end = time.time()
 print(end-start)
 
 infer_lr = 1.
-infer_iters= 100#500
+infer_iters= 500 
 print_every = 50
 out_refined = train_refine(q_x, device, model, infer_lr, infer_iters, y_dict, 
                  num_samples, seed=seed, print_every=print_every, 
                  nat_grad=True, lr_decay_factor=1., normalize_grads=True, 
-                 train_mode=False, test_name=test_name, run_name=f'refined_attn_vd_short')
+                 train_mode=False, test_name=test_name, run_name=f'refined_attn_vd')
 
 print(end-start)
 ### Archer, ignore for now

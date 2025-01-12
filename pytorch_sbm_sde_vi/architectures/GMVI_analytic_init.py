@@ -390,7 +390,7 @@ def infer_theta(model, y, y_idx, num_samples_prior, num_samples, infer_iters,
                 scaling_factor = 1
             elif jt < 2 * anneal_steps:
                 steps_in = jt - anneal_steps
-                scaling_factor = (1-steps_in/50) + (steps_in/50) * y.shape[0] # start at 1, move to batch size
+                scaling_factor = (1-steps_in/anneal_steps) + (steps_in/anneal_steps) * y.shape[0] # start at 1, move to batch size
             else:
                 scaling_factor = y.shape[0]
             theta_kl_loss = D.kl.kl_divergence(q_theta_base, p_theta_base).sum()/scaling_factor
