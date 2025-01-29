@@ -338,7 +338,7 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
     return loss, loss_hist, seq_losses, q_x_init
 
 # Full optimization using Torch optimizer (potentially doesn't work for semi-amortized unrolled gradient)
-def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx, max_grad_norm=None,
+def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_idx, max_grad_norm=None, dks=False,
                       nat_grad=False, optimize_natparams=True, optimize_mu=False, seed=None, 
                       no_pbar=False, train_mode=False, num_samples_prior=500, print_every=False, lr_decay_factor=1.,
                       debug_mode=False, mean_loss=False, skip_encode=False, copy_init=True, return_times=False):
@@ -395,7 +395,10 @@ def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, 
         optimizer.zero_grad()
 
         try:
-            loss, nat_params, mean_params, seq_loss = calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None)
+            if dks:
+                loss, nat_params, mean_params, seq_loss = calc_elbo_dks(num_samples, q_x, model, y, seed=None)
+            else:
+                loss, nat_params, mean_params, seq_loss = calc_elbo(num_samples, q_x, model, theta, y, y_idx, seed=None)
         except ValueError as e:
             print("Exiting early on iteration {}".format(jt))
             print(e)

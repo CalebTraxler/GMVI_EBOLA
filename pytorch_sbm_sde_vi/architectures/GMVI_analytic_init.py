@@ -12,6 +12,7 @@ from architectures.GMVI_reg import GaussMarkovRegParam
 import sys
 import os
 import dill
+from semi_amortized_utils import block_trid_inv, block_trid_matmul
 
 
 def create_GaussMarkovCholeskyAnalytic(optimize_natparams):
@@ -518,26 +519,58 @@ def train_DKS(device, model, infer_lr, infer_iters, y, num_samples,
         q_x.chol_diag.grad = torch.zeros_like(q_x.chol_diag)
         q_x.chol_off.grad = torch.zeros_like(q_x.chol_off)
     else:
-        eps = torch.randn(*y.shape[:-1], 16, dtype=y.dtype).to(y.device)
-        init_mean = model(y, eps)[1].double()
-        init_sd_inv = 100.
-        q_x.chol_diag = (torch.zeros(init_mean.shape + (16,)) + torch.eye(16) * init_sd_inv).to(device).detach().requires_grad_()
-        q_x.chol_off = torch.zeros_like(q_x.chol_diag[...,:-1,:,:]).detach().requires_grad_()
-        q_x.info = (init_mean * init_sd_inv**2).detach().requires_grad_()
+        # begin new initialization routine
+        batch_size, T, _ = y.shape
+        state_dim, num_samples_prior = 16, 100
+        x = torch.zeros(num_samples_prior, batch_size, T, state_dim, dtype=y.dtype).to(y.device)
+        # draw samples
+        for i in range(100):
+            eps = torch.randn(*x.shape[1:], dtype=y.dtype).to('cuda')
+            x[i] = model(y, eps)[1]
+
+        # compute initialization
+        loc_prior = torch.mean(x, 0)                             # (batch_size, T, D)    
+        batched_cov = torch.vmap(torch.cov)                      # (batch_size * T, D, num_samples_prior) -> (batch_size * T, D, D)
+
+        if not optimize_mu:
+            x_tmp = torch.cat((x[..., :-1, :], x[..., 1:, :]), dim=-1) # (num_samples_prior, batch_size, T-1, 2D)
+            x_tmp = x_tmp.permute((1, 2, 3, 0)).reshape((-1, 2*state_dim, num_samples_prior))
+            cov_pair_prior = batched_cov(x_tmp).reshape((batch_size, T-1, 2*state_dim, 2*state_dim)) # (batch_size, T, D, D)    
+            cov_diag_prior = torch.cat((cov_pair_prior[:, :, :state_dim, :state_dim],
+                                        cov_pair_prior[:, -1, state_dim:, state_dim:].unsqueeze(-3)), dim=-3)
+            cov_off_prior = cov_pair_prior[:, :, state_dim:, :state_dim]
+            lambda_diag_prior, lambda_off_prior = block_trid_inv(cov_diag_prior, cov_off_prior)
+            batched_block_trid_matmul = torch.vmap(block_trid_matmul)
+            eta_prior = batched_block_trid_matmul(lambda_diag_prior, lambda_off_prior, loc_prior) # (batch_size, T, D)
+            unc_chol_diag, unc_chol_off = q_x.nat_to_unc(lambda_diag_prior, lambda_off_prior)
+        else:
+            x_tmp = x.permute((1, 2, 3, 0)).reshape((-1, state_dim, num_samples_prior)).double()
+            cov_diag_prior = batched_cov(x_tmp).reshape((batch_size, T, state_dim, state_dim)) # (batch_size, T, D, D)
+            lambda_diag_prior = torch.linalg.inv(2*cov_diag_prior)
+            lambda_off_prior = torch.zeros_like(lambda_diag_prior[:,1:])
+            unc_chol_diag, unc_chol_off = q_x.nat_to_unc(lambda_diag_prior, lambda_off_prior)
+
+        if not optimize_mu:
+            q_x.info = eta_prior.detach().requires_grad_()
+        else:
+            q_x.mu = loc_prior.detach().requires_grad_()
+            
+        q_x.chol_diag = unc_chol_diag.detach().requires_grad_()
+        q_x.chol_off = unc_chol_off.detach().requires_grad_()
 
     if automatic:
-        loss, loss_hist, seq_losses, q_x_init = \
+        loss, loss_hist, seq_losses, q_x_init, times = \
             infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, None, y, y_idx=None,
                   dks=True, nat_grad=nat_grad, optimize_mu=optimize_mu, seed=None, train_mode=False,
                   print_every=print_every, debug_mode=debug_mode, lr_decay_factor=lr_decay_factor,
-                  skip_encode=True, max_grad_norm=max_grad_norm)
+                  skip_encode=True, max_grad_norm=max_grad_norm, return_times = True)
     else:
-        loss, loss_hist, seq_losses, q_x_init = \
+        loss, loss_hist, seq_losses, q_x_init, times = \
             infer(infer_lr, infer_iters, num_samples, q_x, model, None, y, y_idx=None,
                   dks=True, nat_grad=nat_grad, optimize_mu=optimize_mu,
                   seed=None, train_mode=False, print_every=print_every, debug_mode=debug_mode, 
                   skip_encode=True, max_grad_norm=max_grad_norm, 
-                  lr_decay_factor=lr_decay_factor, normalize_grads=normalize_grads)
+                  lr_decay_factor=lr_decay_factor, normalize_grads=normalize_grads, return_times = True)
     if loss is not None:
         print('Inference successful - final loss:', loss.item())
     else:
@@ -547,7 +580,8 @@ def train_DKS(device, model, infer_lr, infer_iters, y, num_samples,
     out = {'q_x': q_x,
            'q_x_init': q_x_init,
            'losses': loss_hist,
-           'seq_losses': seq_losses}
+           'seq_losses': seq_losses,
+           'times': times}
 
     if loss is None:
         out['nat_params'] = nat_params

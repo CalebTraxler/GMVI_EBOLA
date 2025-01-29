@@ -84,9 +84,9 @@ class GaussMarkovRegParam(ADVI):
                     L[:, t], y[:, t].unsqueeze(-1), upper=False).squeeze(-1) # (bs, D)
             else:
                 x[:, t] = solve_triangular(
-                    L.clone()[:, t], 
-                    y.clone()[:, t].unsqueeze(-1) 
-                    - torch.matmul(A.clone()[:, t - 1], x.clone()[:, t - 1].unsqueeze(-1)), 
+                    L[:, t].clone(), 
+                    y[:, t].clone().unsqueeze(-1) 
+                    - torch.matmul(A[:, t - 1].clone(), x[:, t - 1].unsqueeze(-1).clone()), 
                     upper=False).squeeze(-1)
         return x
         
@@ -117,7 +117,7 @@ class GaussMarkovRegParam(ADVI):
                     ).squeeze(-1) # (num_samples, bs, D)
             else:
                 # L_T[t] x[t] = y[t] - A_T[t] x[t+1]
-                y_Ax = y.clone()[:, :, t] - torch.matmul(
+                y_Ax = y[:, :, t].clone() - torch.matmul(
                     A_T[:, t].clone().unsqueeze(0), 
                     x[:, :, t + 1].clone().unsqueeze(-1)).squeeze(-1) # (num_samples, bs, D)
                 x[:, :, t] = solve_triangular(
