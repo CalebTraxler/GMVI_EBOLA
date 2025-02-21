@@ -7,3 +7,6 @@ pytorch_sbm_sde_vi/logs
 *.pyc
 *.sh
 *.out
+*.pdf
+*train.pt
+*test.pt
