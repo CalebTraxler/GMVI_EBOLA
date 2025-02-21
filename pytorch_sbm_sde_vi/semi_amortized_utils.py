@@ -492,7 +492,7 @@ def calc_elbo_dks(num_samples, q_x, model, y, seed=None):
     assert log_abs_det_jac_x.shape == (num_samples, batch_size) and entropy_x.shape == (batch_size, )
     
     # Compute log p(x|theta) and log p(y|x)
-    log_p_y, log_p_x = model.loss_from_samples(x.to(dtype=torch.float32), y)
+    log_p_y, log_p_x = model.loss_from_samples(x.to(dtype=y.dtype), y)
     log_p_y, log_p_x = log_p_y.double(), log_p_x.double()
     assert log_p_x.shape == (num_samples, batch_size)
     assert log_p_y.shape == (num_samples, batch_size)

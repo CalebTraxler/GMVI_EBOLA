@@ -617,6 +617,8 @@ def infer_theta(q_x, model, y, y_idx, num_samples_prior, num_samples, infer_iter
     # Fully-optimized inference loop
     batch_size = y.shape[0]
     pbar = tqdm(total=infer_iters + 1, file=sys.stdout)
+    times = []
+    start = time.time()
 
     for jt in range(infer_iters + 1):
         if variational == "meanfield":
@@ -746,6 +748,7 @@ def infer_theta(q_x, model, y, y_idx, num_samples_prior, num_samples, infer_iter
             q_x.chol_off = q_x.chol_off.detach().requires_grad_()
             q_x_init = copy.deepcopy(q_x)
 
+        times.append(time.time() - start)
         pbar.update(1)
 
     print('Inference successful - final loss:', loss.item())
@@ -759,13 +762,15 @@ def infer_theta(q_x, model, y, y_idx, num_samples_prior, num_samples, infer_iter
                'q_x_init': q_x_init,
                'losses': loss_hist,
                'seq_losses': seq_losses,
-               'q_theta': q_theta}
+               'q_theta': q_theta,
+               'times': times}
     else:
         out = {'q_x': q_x,
                'q_x_init': q_x_init,
                'losses': loss_hist,
                'seq_losses': seq_losses,
-               'q_theta': theta}
+               'q_theta': theta,
+               'times': times}
 
     # Save output
     grad_type = 'nat' if nat_grad else 'reg'

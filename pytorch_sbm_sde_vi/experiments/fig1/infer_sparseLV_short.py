@@ -50,21 +50,14 @@ y_dict = {'theta': theta,
           'y_idx': y_idx}
 batch_size = theta.shape[0]
 
-### nat grad
-infer_lr = 1e-4 * batch_size
-out_nat = train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
-                         seed=seed, print_every=print_every, nat_grad=True,
-                         num_samples_prior=num_samples_prior, init_file=init_file,
-                         normalize_grads=False, test_name=test_name, run_name='natgrad_short')
-
-# # ### nat normalized
+### nat normalized
 infer_lr = 1e-1
 out_nat = train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
                          seed=seed, print_every=print_every, nat_grad=True,
                          num_samples_prior=num_samples_prior, init_file=init_file,
                          normalize_grads=True, test_name=test_name, run_name='natgrad_normalized_short')
 
-# # ### Bamler & Mandt
+### Bamler & Mandt
 infer_lr = 1e-2
 out_adam_chol_mu = train_analytic(
     device, model, infer_lr, infer_iters, y_dict, num_samples,
@@ -73,21 +66,22 @@ out_adam_chol_mu = train_analytic(
     num_samples_prior=num_samples_prior, init_file=init_file, automatic=True,
     test_name=test_name, run_name='adam_chol_mu_e2_short')
 
-# ### attention amortized
-from architectures.GMVI_LC_Attention_v2 import train_amortized
-K = 16
-infer_lr = 1e-3 # 1e-3 for single seq
-infer_iters = 1000
+### attention amortized
+if not os.path.exists('{}/out_amortized_attn.pt'.format(save_dir)):
+    from architectures.GMVI_LC_Attention_v2 import train_amortized
+    K = 16
+    infer_lr = 1e-3 # 1e-3 for single seq
+    infer_iters = 1000
 
-out_am_seq = train_amortized(model, None, None, None, K, num_samples_prior, 
-                         num_samples, infer_iters, infer_lr, print_every, 
-                         old_param=True, data_file='{}/exp02_sparse_train.pt'.format(load_dir),
-                         test_name=test_name, run_name='amortized_attn_short')
+    out_am_seq = train_amortized(model, None, None, None, K, num_samples_prior, 
+                             num_samples, infer_iters, infer_lr, print_every, 
+                             old_param=True, data_file='{}/exp02_sparse_train.pt'.format(load_dir), # why old param?
+                             test_name=test_name, run_name='amortized_attn')
 
 # Refined
 import dill
 import time
-out_am_seq = torch.load('{}/out_amortized_attn_short.pt'.format(save_dir), 
+out_am_seq = torch.load('{}/out_amortized_attn.pt'.format(save_dir), 
                     map_location=device, pickle_module=dill)
 
 from architectures.GMVI_LC_Attention_v2 import train_refine
@@ -111,23 +105,3 @@ out_refined = train_refine(q_x, device, model, infer_lr, infer_iters, y_dict,
                  train_mode=False, test_name=test_name, run_name=f'refined_attn_vd_short')
 
 print(end-start)
-### Archer, ignore for now
-# from architectures.GMVI_Archer import train_amortized
-# infer_lr = 1e-3???
-# infer_iters = 8192
-# num_samples = 128
-
-# out_am = train_amortized(model, None, None, None, num_samples, infer_iters, 
-#                          infer_lr, print_every, lds=False, 
-#                          data_file='data/lv/dt0-2/exp02_sparse_train.pt',
-#                          test_name=test_name, run_name='archer_non_lds')
-
-# from architectures.GMVI_Archer import train_amortized
-# infer_lr = 1e-3???
-# infer_iters = 8192
-# num_samples = 128
-
-# out_am = train_amortized(model, None, None, None, num_samples, infer_iters, 
-#                          infer_lr, print_every, lds=True, 
-#                          data_file='data/lv/dt0-2/exp02_sparse_train.pt',
-#                          test_name=test_name, run_name='archer_lds')
