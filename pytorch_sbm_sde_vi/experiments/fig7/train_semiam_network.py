@@ -35,7 +35,7 @@ model.p_x0 = torch.load(x0_file, map_location=device)
 
 # Create directories for running experiments
 init_file = None
-test_name = 'exp04_LVTheta'
+test_name = 'exp02_LVSparse_wt'
 save_dir = os.path.join('results', 'sim', test_name)
 if not os.path.exists(save_dir):
     os.makedirs(save_dir)
@@ -43,20 +43,23 @@ if not os.path.exists(save_dir):
 # load data
 torch.manual_seed(seed)
 np.random.seed(seed)
-# data_file = '{}/exp04_theta_test.pt'.format(load_dir)
-# theta, x, y, y_idx = torch.load(data_file)
-# y_dict = {'theta': theta,
-#           'y': y,
-#           'y_idx': y_idx}
-# batch_size = theta.shape[0]
+data_file = '{}/exp02_sparse_test.pt'.format(load_dir)
+theta, x, y, y_idx = torch.load(data_file)
+y_dict = {'theta': theta,
+          'y': y,
+          'y_idx': y_idx}
+batch_size = theta.shape[0]
 
-from architectures.GMVI_LC_Attention_v2 import train_amortized
+from architectures.GMVI_LC_Attention_v2 import train_semiamortized
 K = 16
 infer_lr = 1e-3 # 1e-3 for single seq
 infer_iters = 1000
 num_samples = 128
+inner_infer_lr = 1e-1
+inner_infer_iters = 10
 
-out_am_seq = train_amortized(model, None, None, None, K, num_samples_prior, 
+out_am_seq = train_semiamortized(model, None, None, None, K, num_samples_prior, 
                          num_samples, infer_iters, infer_lr, print_every, 
-                         old_param=True, data_file='{}/exp04_theta_train.pt'.format(load_dir),
-                         test_name=test_name, run_name='amortized_attn')
+                         inner_infer_iters=inner_infer_iters, inner_infer_lr=inner_infer_lr,
+                         learn_lr=True, data_file='{}/exp02_sparse_train.pt'.format(load_dir),
+                         test_name=test_name, run_name='semiamortized_attn')

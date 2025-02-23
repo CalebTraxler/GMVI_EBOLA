@@ -60,12 +60,11 @@ out_var = infer_theta(model, y[:batch_size], y_idx[:batch_size], num_samples_pri
                      infer_lr, print_every, inner_infer_iters, inner_infer_lr, 
                      inner_infer_iters_init=None, lr_decay_factor=1., 
                      variational="fullrank", fix_theta=fix_theta,
-                     nat_grad=True, normalize_grads=True, retain_optim=False, #retain_optim=True
+                     nat_grad=True, normalize_grads=True, retain_optim=False,
                      test_name=test_name, run_name='theta_fullrank_1x1x100_anneal_rds128')
 
-
 infer_iters = 200
-infer_lr = 1e-2
+infer_lr = 1e-3
 print_every = 5
 inner_infer_iters = 100
 inner_infer_lr = 1e-2
@@ -77,4 +76,27 @@ out_var = infer_theta(model, y[:batch_size], y_idx[:batch_size], num_samples_pri
                      variational="fullrank", fix_theta=fix_theta, automatic=True,
                      optimize_natparams=False, optimize_mu=True, 
                      nat_grad=False, normalize_grads=False, retain_optim=False,
-                     test_name=test_name, run_name='theta_fullrank_bamler')
+                     test_name=test_name, run_name='theta_fullrank_bamler_audit_tenth')
+
+
+from architectures.GMVI_LC_Attention_v2 import infer_theta 
+import dill
+
+num_samples_prior = 256
+num_samples = 128
+
+infer_iters = 200
+infer_lr = 1e-1
+print_every = 10
+inner_infer_iters = 100
+inner_infer_lr = 1.
+
+q_x = torch.load(f'{save_dir}/out_amortized_attn.pt', map_location=device, pickle_module=dill)['q_x']
+
+batch_size = 128
+out_var = infer_theta(q_x, model, y[:batch_size], y_idx[:batch_size], num_samples_prior, 
+                      num_samples, infer_iters, infer_lr, print_every, inner_infer_iters, 
+                      inner_infer_lr, inner_infer_iters_init=None, lr_decay_factor=1., 
+                      refine=True, variational="fullrank", fix_theta=fix_theta, 
+                      nat_grad=True, normalize_grads=True, test_name=test_name, 
+                      run_name='theta_attn_1x0x100_anneallong_rds128')

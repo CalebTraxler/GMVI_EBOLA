@@ -65,15 +65,3 @@ out_adam_chol_mu = train_analytic(
     optimize_natparams=False, optimize_mu=True,
     num_samples_prior=num_samples_prior, init_file=init_file, automatic=True,
     test_name=test_name, run_name='adam_chol_mu_e2')
-
-### attention amortized
-if not os.path.exists('{}/out_amortized_attn.pt'.format(save_dir)):
-    from architectures.GMVI_LC_Attention_v2 import train_amortized
-    K = 16
-    infer_lr = 1e-3 # 1e-3 for single seq
-    infer_iters = 1000
-
-    out_am_seq = train_amortized(model, None, None, None, K, num_samples_prior, 
-                             num_samples, infer_iters, infer_lr, print_every, 
-                             old_param=True, data_file='{}/exp02_sparse_train.pt'.format(load_dir), # why old param?
-                             test_name=test_name, run_name='amortized_attn')

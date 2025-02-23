@@ -105,6 +105,7 @@ plt.yscale('log')
 plt.ylim(0.5, 7e4)
 plt.savefig("experiments/fig5b/LVSparse_viter.pdf", format='pdf', dpi=300)
 plt.show()
+plt.figure()
 
 ryder_times = torch.tensor(np.load('results/ryder_elbo/times_sparse.npy')).cumsum(0)
 
