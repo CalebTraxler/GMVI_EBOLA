@@ -14,6 +14,7 @@ class GaussMarkovNatParam(ADVI):
     
     def __init__(self, transform):
         self.arg_transforms = {'chol_diag': LowerCholeskyTransform(SoftplusTransform())}
+        self.optimize_constrained=False
         super().__init__(transform)
 
     # Maps unconstrained Cholesky of Lambda -> Lambda (or -0.5 Lambda, if neg_half is True) 
@@ -68,6 +69,8 @@ class GaussMarkovNatParam(ADVI):
         return unconstrained_chol_diag, chol_off
 
     def nat_params(self):
+        if hasattr(self, 'optimize_constrained') and self.optimize_constrained:
+            return self.info, self.chol_diag, self.chol_off
         lambda_diag, lambda_off = self.unc_to_nat(self.chol_diag, self.chol_off, neg_half=True)
         return self.info, lambda_diag, lambda_off # (batch_size, T, D), (batch_size, T, D, D), (batch_size, T - 1, D, D)
 
@@ -247,15 +250,20 @@ class GaussMarkovNatParam(ADVI):
             # manually set eta.grad to mu.grad, plus eta (which is the nat grad of the neg entropy)
             info_grad = mu_grad + scale * eta #(commented out bc entropy is computed as a fn of mu)
 
-            # for the constrained parameter, run a forward mode step with ntou (the inverse of uton)
-            with fwAD.dual_level():
-                # remember to add neg_half_Lambda to the grad from the entropy term
-                # dtheta/deta, eta (consrained -0.5 Lambda) -> theta (unconstrained s, r)
-                dual_lambda_diag = fwAD.make_dual(neg_half_lambda_diag, e_x_sq_grad + scale * neg_half_lambda_diag)
-                dual_lambda_off = fwAD.make_dual(neg_half_lambda_off, e_x_pair_grad + scale * neg_half_lambda_off)
-                dual_chol_diag, dual_chol_off = self.nat_to_unc(dual_lambda_diag, dual_lambda_off, neg_half=True)
-                chol_diag_grad = fwAD.unpack_dual(dual_chol_diag).tangent
-                chol_off_grad = fwAD.unpack_dual(dual_chol_off).tangent
+            if hasattr(self, 'optimize_constrained') and self.optimize_constrained:
+                chol_diag_grad = e_x_sq_grad + scale * neg_half_lambda_diag
+                chol_off_grad = e_x_pair_grad + scale * neg_half_lambda_off
+            else:
+                # for the constrained parameter, run a forward mode step with ntou (the inverse of uton)
+                with fwAD.dual_level():
+                    # remember to add neg_half_Lambda to the grad from the entropy term
+                    # dtheta/deta, eta (consrained -0.5 Lambda) -> theta (unconstrained s, r)
+                    dual_lambda_diag = fwAD.make_dual(neg_half_lambda_diag, e_x_sq_grad + scale * neg_half_lambda_diag)
+                    dual_lambda_off = fwAD.make_dual(neg_half_lambda_off, e_x_pair_grad + scale * neg_half_lambda_off)
+                    dual_chol_diag, dual_chol_off = self.nat_to_unc(dual_lambda_diag, dual_lambda_off, neg_half=True)
+                    chol_diag_grad = fwAD.unpack_dual(dual_chol_diag).tangent
+                    chol_off_grad = fwAD.unpack_dual(dual_chol_off).tangent
+                    
 
             if not create_graph:
                 info_grad = info_grad.detach()

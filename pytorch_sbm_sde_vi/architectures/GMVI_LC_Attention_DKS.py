@@ -58,20 +58,19 @@ class GaussMarkovCholeskyDKS(GaussMarkovNatParam):
         self.chol_diag = None
         self.chol_off = None
 
-    def encode_mu(self, y, y_idx, prior_samples):
+    def encode_mu(self, y, prior_samples):
         batch_size, T, D = y.shape
-        mask = y_idx.unsqueeze(-1) # B x T x 1
         #print(y.shape) # B x T x D
         #print(prior_samples.shape) # M x T x D
 
         residual = None
         log_weights = 0.
         for i in range(len(self.net_query)):
-            query = self.net_query[i](y) * mask
+            query = self.net_query[i](y)
             if i > 0:
-                query = query + self.net_residual[i-1](pred) * mask
+                query = query + self.net_residual[i-1](pred)
             key = self.net_key[i](prior_samples)
-            w = self.xattention[i](query, key, prior_samples, obs_idx=y_idx)
+            w = self.xattention[i](query, key, prior_samples)
             log_weights = log_weights + w
             weights = torch.softmax(log_weights, -1)
             pred = weights.matmul(prior_samples.swapaxes(0,1)).swapaxes(0,1)
@@ -99,7 +98,7 @@ class GaussMarkovCholeskyDKS(GaussMarkovNatParam):
 
     def encode_lambda(self, decoded_samples, prior_samples, decoded_mu, mu):
         # sigma_obs.shape == (batch_size, num_obs, obs_dim)
-        batch_size, num_obs, obs_dim = sigma_obs.shape
+        batch_size = mu.shape[0]
         M = prior_samples.shape[0]
 
         # compute weights
@@ -116,6 +115,7 @@ class GaussMarkovCholeskyDKS(GaussMarkovNatParam):
 
         # compute covariance
         cov_pair_prior = ExxT - mumuT # B x (T-1) x 2D x 2D
+        assert torch.all(constraints.positive_definite.check(cov_pair_prior))
 
         # Prior contribution: Lambda_x = inv(Cov_x)
         cov_diag_prior = torch.cat((cov_pair_prior[:, :, :self.state_dim, :self.state_dim],
@@ -133,13 +133,28 @@ class GaussMarkovCholeskyDKS(GaussMarkovNatParam):
         return lambda_diag_post, lambda_off_post
 
     def encode(self, y, prior_samples, decoded_samples):
+#         batch_size, T, _ = y.shape
+#         x = prior_samples
+#         loc_prior = torch.mean(x, 0)                             # (batch_size, T, D)    
+#         batched_cov = torch.vmap(torch.cov)                      # (batch_size * T, D, num_samples_prior) -> (batch_size * T, D, D)
 
-#         assert not y.isnan().any() for debugging
-#         assert not prior_samples.isnan().any() for debugging
+#         x_tmp = torch.cat((x[..., :-1, :], x[..., 1:, :]), dim=-1) # (num_samples_prior, batch_size, T-1, 2D)
+#         x_tmp = x_tmp.permute((1, 2, 3, 0)).reshape((-1, 2*self.state_dim, prior_samples.shape[0]))
+#         cov_pair_prior = batched_cov(x_tmp).reshape((batch_size, T-1, 2*self.state_dim, 2*self.state_dim)) # (batch_size, T, D, D)    
+#         cov_diag_prior = torch.cat((cov_pair_prior[:, :, :self.state_dim, :self.state_dim],
+#                                     cov_pair_prior[:, -1, self.state_dim:, self.state_dim:].unsqueeze(-3)), dim=-3)
+#         cov_off_prior = cov_pair_prior[:, :, self.state_dim:, :self.state_dim]
+#         lambda_diag_prior, lambda_off_prior = block_trid_inv(cov_diag_prior, cov_off_prior)
+#         batched_block_trid_matmul = torch.vmap(block_trid_matmul)
+#         self.info = batched_block_trid_matmul(lambda_diag_prior, lambda_off_prior, loc_prior) # (batch_size, T, D)
+#         self.chol_diag, self.chol_off = self.nat_to_unc(lambda_diag_prior, lambda_off_prior)
 
-        decoded_mu, mu_weights = self.encode_mu(y, obs_idx, decoded_samples) # B x T x D
+        decoded_samples = decoded_samples.reshape(-1, *decoded_samples.shape[2:])
+        prior_samples = prior_samples.reshape(-1, *prior_samples.shape[2:])
+
+
+        decoded_mu, mu_weights = self.encode_mu(y, decoded_samples) # B x T x D
         mu = mu_weights.matmul(prior_samples.swapaxes(0,1)).swapaxes(0,1)
-#         assert not mu.isnan().any() for debugging
 
         lambda_diag_post, lambda_off_post = self.encode_lambda(decoded_samples, prior_samples, decoded_mu, mu)
 
@@ -173,7 +188,7 @@ def initialize_network(model, timestep_classification=False):
     
     # all conv
     net_query_arch = {'n_layers': 3,
-                    'n_in': model.state_dim,
+                    'n_in': 84,
                     'n_units': hidden_dim,
                     'connection_type': 'sequential',
                     'activation': 'gelu',
@@ -183,7 +198,7 @@ def initialize_network(model, timestep_classification=False):
                     'dropout': False}
 
     net_key_arch = {'n_layers': 3, 
-                    'n_in': model.state_dim,
+                    'n_in': 84,
                     'n_units': hidden_dim,
                     'connection_type': 'sequential',
                     'activation': 'gelu',
@@ -201,8 +216,8 @@ def initialize_network(model, timestep_classification=False):
 
     net_init = {}
     
-    return GaussMarkovCholeskyA(model.N, model.state_dim, 
-                                  K=K, transform=model.transform, 
+    return GaussMarkovCholeskyDKS(model.N, model.state_dim, 
+                                  transform=model.transform, 
                                   timestep_classification=timestep_classification, 
                                   net_arch=net_arch, net_init=net_init)
 
@@ -218,12 +233,12 @@ def train_amortized(model, y, num_samples_prior,
             dataloader = DataLoader(dataset, batch_size=64, shuffle=False)
         else:
             dataloader = DataLoader(dataset, batch_size=128, shuffle=False)
-        y = next(iter(dataloader))
+        y = next(iter(dataloader))[0]
         iterator = iter(dataloader)
         batches_left = len(iterator)
 
     if init_file is None:
-        q_x = initialize_network(model, theta, timestep_classification=timestep_classification)
+        q_x = initialize_network(model, timestep_classification=timestep_classification)
         optim_state = None
     else:
         loaded = torch.load(init_file)
@@ -253,24 +268,24 @@ def train_amortized(model, y, num_samples_prior,
     for jt in range(infer_iters + 1):
         optimizer.zero_grad()
 
-        try:
-            if data_file is not None:
-                if batches_left == 0:
-                    iterator = iter(dataloader)
-                    batches_left = len(iterator)
+#         try:
+        if data_file is not None:
+            if batches_left == 0:
+                iterator = iter(dataloader)
+                batches_left = len(iterator)
 
-                y = next(iterator)
-                batches_left = batches_left - 1
-                prior_samples, decoded_samples = model.sample_post(y, num_samples=num_samples_prior)
-            else:
-                prior_samples, decoded_samples = model.sample_post(y, num_samples=num_samples_prior)
+            y = next(iterator)[0]
+            batches_left = batches_left - 1
+            prior_samples, decoded_samples = model.sample_post(y, num_samples=num_samples_prior)
+        else:
+            prior_samples, decoded_samples = model.sample_post(y, num_samples=num_samples_prior)
 
-            q_x.encode(y, prior_samples, decoded_samples)
-            loss, nat_params, mean_params, seq_loss = calc_elbo_dks(num_samples, q_x, model, y, seed=None)
+        q_x.encode(y, prior_samples, decoded_samples)
+        loss, nat_params, mean_params, seq_loss = calc_elbo_dks(num_samples, q_x, model, y, seed=None)
 
-        except ValueError:
-            print("Exiting early on iteration {}".format(jt))
-            break
+#         except ValueError:
+#             print("Exiting early on iteration {}".format(jt))
+#             break
 
         loss_hist.append(loss.item())
         seq_losses.append(seq_loss.detach())

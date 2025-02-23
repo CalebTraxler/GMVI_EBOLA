@@ -50,13 +50,6 @@ y_dict = {'theta': theta,
           'y_idx': y_idx}
 batch_size = theta.shape[0]
 
-### nat grad
-infer_lr = 1e-2 * batch_size
-out_nat = train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
-                         seed=seed, print_every=print_every, nat_grad=True,
-                         num_samples_prior=num_samples_prior, init_file=init_file,
-                         normalize_grads=False, test_name=test_name, run_name='natgrad')
-
 ### nat normalized
 infer_lr = 1.
 out_nat = train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
@@ -76,7 +69,7 @@ out_adam_chol_mu = train_analytic(
 ### attention amortized
 from architectures.GMVI_LC_Attention_v2 import train_amortized
 K = 16
-infer_lr = 1e-3 # 1e-3 for single seq
+infer_lr = 1e-3
 infer_iters = 1000
 
 out_am_seq = train_amortized(model, None, None, None, K, num_samples_prior, 

@@ -12,7 +12,7 @@ from architectures.GMVI_reg import GaussMarkovRegParam
 import sys
 import os
 import dill
-from semi_amortized_utils import block_trid_inv, block_trid_matmul
+import time
 
 
 def create_GaussMarkovCholeskyAnalytic(optimize_natparams):
@@ -22,7 +22,7 @@ def create_GaussMarkovCholeskyAnalytic(optimize_natparams):
     class GaussMarkovCholeskyAnalytic(BaseClass):
         def __init__(self, T, state_dim, init_loc=0, init_chol_diag=1, 
                         init_chol_off=1, transform=None, 
-                        optimize_natparams=True, optimize_mu=False):
+                        optimize_natparams=True, optimize_mu=False, optimize_constrained=False):
             # Initialize base dist eps_t
             super().__init__(transform)
             self.dist = D.normal.Normal
@@ -35,6 +35,7 @@ def create_GaussMarkovCholeskyAnalytic(optimize_natparams):
             self.chol_off = None
             self.optimize_natparams = optimize_natparams
             self.optimize_mu = optimize_mu
+            self.optimize_constrained = optimize_constrained
 
         def encode_lambda(self, cov_pair_prior, sigma_obs, weight_obs, obs_idx):
             # cov_pair_prior.shape == (batch_size, T - 1, 2D*2D)
@@ -105,10 +106,48 @@ def create_GaussMarkovCholeskyAnalytic(optimize_natparams):
             loc_prior, cov_pair_prior = theta
             y, sigma_obs, weight_obs = data
 
+            if self.optimize_mu or debug_mode:
+                cov_diag_prior = torch.cat((cov_pair_prior[:, :, :self.state_dim, :self.state_dim],
+                                            cov_pair_prior[:, -1, self.state_dim:, self.state_dim:
+                                                ].unsqueeze(-3)), dim=-3)
+                lambda_diag_prior = torch.linalg.inv(cov_diag_prior/10)
+                lambda_off_prior = torch.zeros_like(lambda_diag_prior[:,1:])
+
+                unc_chol_diag, unc_chol_off = self.nat_to_unc(lambda_diag_prior, lambda_off_prior)
+                mu = loc_prior
+
+                if hasattr(self, 'optimize_constrained') and self.optimize_constrained:
+                    unc_chol_diag, unc_chol_off = self.unc_to_nat(unc_chol_diag, unc_chol_off, neg_half=True)
+
+                if type(self.chol_diag) is torch.nn.parameter.Parameter:
+                    self.chol_diag  = torch.nn.Parameter(unc_chol_diag)
+                    self.chol_off = torch.nn.Parameter(unc_chol_off)
+                else:
+                    self.chol_diag = unc_chol_diag.detach().requires_grad_()
+                    self.chol_off = unc_chol_off.detach().requires_grad_()
+
+                if self.optimize_mu:
+                    if type(self.chol_diag) is torch.nn.parameter.Parameter:
+                        self.mu = torch.nn.Parameter(mu)
+                    else:
+                        self.mu = mu.detach().requires_grad_()
+                    return
+                else:
+                    batched_block_trid_matmul = torch.vmap(block_trid_matmul)
+                    eta_prior = batched_block_trid_matmul(lambda_diag_prior, lambda_off_prior, loc_prior) # (batch_size, T, D)
+                    if type(self.chol_diag) is torch.nn.parameter.Parameter:
+                        self.info = torch.nn.Parameter(eta_prior)
+                    else:
+                        self.info = eta_prior.detach().requires_grad_()
+                    return
+            
             # Reset precision (inv(covariance)) parameters
             lambda_diag_post, lambda_off_post, lambda_tmp = self.encode_lambda(
                 cov_pair_prior, sigma_obs, weight_obs, obs_idx)
             unc_chol_diag, unc_chol_off = self.nat_to_unc(lambda_diag_post, lambda_off_post)
+
+            if hasattr(self, 'optimize_constrained') and self.optimize_constrained:
+                unc_chol_diag, unc_chol_off = self.unc_to_nat(unc_chol_diag, unc_chol_off, neg_half=True)
 
             if type(self.chol_diag) is torch.nn.parameter.Parameter:
                 self.chol_diag, self.chol_off  = torch.nn.Parameter(unc_chol_diag), torch.nn.Parameter(unc_chol_off)
@@ -159,7 +198,7 @@ def train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
                    seed=0, print_every=10, nat_grad=False, optimize_natparams=True, 
                    optimize_mu=False, num_samples_prior=500, debug_mode=False, lr_decay_factor=1.,
                    max_grad_norm=None, init_file=None, automatic=False, normalize_grads=False,
-                   test_name=None, run_name=None): 
+                   optimize_constrained=False, test_name=None, run_name=None): 
     T, state_dim, obs_dim, dt = model.N, model.state_dim, model.obs_dim, model.dt
     torch.manual_seed(seed)
     print('seed', seed)
@@ -169,7 +208,8 @@ def train_analytic(device, model, infer_lr, infer_iters, y_dict, num_samples,
     # Initialize posterior q(x)
     GaussMarkovCholeskyAnalytic = create_GaussMarkovCholeskyAnalytic(optimize_natparams)
     q_x = GaussMarkovCholeskyAnalytic(T, state_dim, transform=model.transform, 
-                                      optimize_natparams=optimize_natparams, optimize_mu=optimize_mu)
+                                      optimize_natparams=optimize_natparams, optimize_mu=optimize_mu,
+                                      optimize_constrained=optimize_constrained)
 
     if init_file is not None:
         print('Loading init from', init_file)
@@ -311,6 +351,8 @@ def infer_theta(model, y, y_idx, num_samples_prior, num_samples, infer_iters,
     # Fully-optimized inference loop
     batch_size = y.shape[0]
     pbar = tqdm(total=infer_iters + 1, file=sys.stdout)
+    times = []
+    start = time.time()
 
     for jt in range(infer_iters + 1):
         if variational == "meanfield":
@@ -451,6 +493,7 @@ def infer_theta(model, y, y_idx, num_samples_prior, num_samples, infer_iters,
         elif jt == 0:
             q_x_init = copy.deepcopy(q_x)
 
+        times.append(time.time() - start)
         pbar.update(1)
 
     print('Inference successful - final loss:', loss.item())
@@ -468,13 +511,15 @@ def infer_theta(model, y, y_idx, num_samples_prior, num_samples, infer_iters,
                'q_x_init': q_x_init,
                'losses': loss_hist,
                'seq_losses': seq_losses,
-               'q_theta': q_theta}
+               'q_theta': q_theta,
+               'times': times}
     else:
         out = {'q_x': q_x,
                'q_x_init': q_x_init,
                'losses': loss_hist,
                'seq_losses': seq_losses,
-               'q_theta': theta}
+               'q_theta': theta,
+               'times': times}
 
     # Save output
     grad_type = 'nat' if nat_grad else 'reg'
@@ -493,7 +538,7 @@ def train_DKS(device, model, infer_lr, infer_iters, y, num_samples,
               seed=0, print_every=10, nat_grad=False, optimize_natparams=True, 
               optimize_mu=False, debug_mode=False, lr_decay_factor=1.,
               max_grad_norm=None, init_file=None, automatic=False, normalize_grads=False,
-              test_name=None, run_name=None): 
+              worse_init=False, test_name=None, run_name=None): 
     T, state_dim, obs_dim, dt = model.N, model.state_dim, model.obs_dim, model.dt
     torch.manual_seed(seed)
     print('seed', seed)
@@ -532,7 +577,7 @@ def train_DKS(device, model, infer_lr, infer_iters, y, num_samples,
         loc_prior = torch.mean(x, 0)                             # (batch_size, T, D)    
         batched_cov = torch.vmap(torch.cov)                      # (batch_size * T, D, num_samples_prior) -> (batch_size * T, D, D)
 
-        if not optimize_mu:
+        if not worse_init:
             x_tmp = torch.cat((x[..., :-1, :], x[..., 1:, :]), dim=-1) # (num_samples_prior, batch_size, T-1, 2D)
             x_tmp = x_tmp.permute((1, 2, 3, 0)).reshape((-1, 2*state_dim, num_samples_prior))
             cov_pair_prior = batched_cov(x_tmp).reshape((batch_size, T-1, 2*state_dim, 2*state_dim)) # (batch_size, T, D, D)    
@@ -540,17 +585,17 @@ def train_DKS(device, model, infer_lr, infer_iters, y, num_samples,
                                         cov_pair_prior[:, -1, state_dim:, state_dim:].unsqueeze(-3)), dim=-3)
             cov_off_prior = cov_pair_prior[:, :, state_dim:, :state_dim]
             lambda_diag_prior, lambda_off_prior = block_trid_inv(cov_diag_prior, cov_off_prior)
-            batched_block_trid_matmul = torch.vmap(block_trid_matmul)
-            eta_prior = batched_block_trid_matmul(lambda_diag_prior, lambda_off_prior, loc_prior) # (batch_size, T, D)
-            unc_chol_diag, unc_chol_off = q_x.nat_to_unc(lambda_diag_prior, lambda_off_prior)
         else:
             x_tmp = x.permute((1, 2, 3, 0)).reshape((-1, state_dim, num_samples_prior)).double()
             cov_diag_prior = batched_cov(x_tmp).reshape((batch_size, T, state_dim, state_dim)) # (batch_size, T, D, D)
             lambda_diag_prior = torch.linalg.inv(2*cov_diag_prior)
             lambda_off_prior = torch.zeros_like(lambda_diag_prior[:,1:])
-            unc_chol_diag, unc_chol_off = q_x.nat_to_unc(lambda_diag_prior, lambda_off_prior)
+            
+        unc_chol_diag, unc_chol_off = q_x.nat_to_unc(lambda_diag_prior, lambda_off_prior)
 
         if not optimize_mu:
+            batched_block_trid_matmul = torch.vmap(block_trid_matmul)
+            eta_prior = batched_block_trid_matmul(lambda_diag_prior, lambda_off_prior, loc_prior) # (batch_size, T, D)
             q_x.info = eta_prior.detach().requires_grad_()
         else:
             q_x.mu = loc_prior.detach().requires_grad_()
