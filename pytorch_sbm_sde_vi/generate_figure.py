@@ -1,7 +1,7 @@
 import subprocess
 import os
 
-fig = "5a"
+fig = "5c"
 
 if __name__ == "__main__":    
     if fig == "1":
@@ -33,6 +33,14 @@ if __name__ == "__main__":
             subprocess.run(["python", "-m", "experiments.LV_utils.train_attn_network_LVSparse"])
         subprocess.run(["python", "-m", "experiments.fig5b.infer_sparseLV"])
         subprocess.run(["python", "-m", "experiments.fig5b.plot_fig5b"])
+    elif fig == "5c":
+        subprocess.run(["python", "-m", "experiments.SAWB_utils.gen_SAWB_dset"])
+        if not os.path.exists('results/sim/exp05_SAWB/out_refined_attn_64.pt'):
+            if not os.path.exists('results/sim/exp05_SAWB/out_amortized_testattn_train.pt'):
+                subprocess.run(["python", "-m", "experiments.SAWB_utils.train_attn_network_SAWB"])
+            subprocess.run(["python", "-m", "experiments.SAWB_utils.refine_attn_network_SAWB"])
+        subprocess.run(["python", "-m", "experiments.fig5c.infer_SAWB"])
+        subprocess.run(["python", "-m", "experiments.fig5c.plot_fig5c"])
     elif fig == "6":
         subprocess.run(["python", "-m", "experiments.fig6.genLVdset"])
         subprocess.run(["python", "-m", "experiments.fig6.train_attn_network"])

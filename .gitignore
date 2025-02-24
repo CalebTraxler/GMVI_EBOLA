@@ -4,6 +4,7 @@ __pycache__
 pytorch_sbm_sde_vi/notebooks
 pytorch_sbm_sde_vi/results
 pytorch_sbm_sde_vi/logs
+pytorch_sbm_sde_vi/experiments/dks
 *.pyc
 *.sh
 *.out
