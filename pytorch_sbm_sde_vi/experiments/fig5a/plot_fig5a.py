@@ -55,7 +55,7 @@ import dill
 out_norm = torch.load('{}/out_natgrad_normalized.pt'.format(save_dir), 
                     map_location=device, pickle_module=dill)
 
-out_base = torch.load('{}/out_audit_adam_chol_mu_e2.pt'.format(save_dir), 
+out_base = torch.load('{}/out_adam_chol_mu_e2.pt'.format(save_dir), 
                     map_location=device, pickle_module=dill)
 
 out_am = torch.load('{}/out_refined_attn_vd.pt'.format(save_dir), 
@@ -63,8 +63,8 @@ out_am = torch.load('{}/out_refined_attn_vd.pt'.format(save_dir),
 
 a = np.load('results/elbo_dense_batch.npy')
 
-out_arch = torch.load('results/sim/exp01_LVDense_wt/out_archer_lds_test_extend_extend_extend_extend.pt',
-                      map_location=device, pickle_module=dill)
+out_arch = torch.load('{}/out_archer_test.pt'.format(save_dir), 
+                    map_location=device, pickle_module=dill)
 
 import matplotlib.pyplot as plt 
 norm_losses = torch.stack(out_norm['seq_losses']).T.cpu()

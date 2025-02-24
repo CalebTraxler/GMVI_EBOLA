@@ -54,12 +54,12 @@ batch_size = theta.shape[0]
 from architectures.GMVI_Archer import train_amortized
 infer_lr = 1e-4
 num_samples = 128
-infer_iters = 5000
-print_every = 50
+infer_iters = 10000
+print_every = 100
 
 out_am = train_amortized(model, None, None, None, num_samples, infer_iters, 
                          infer_lr, print_every, lds=True, data_file='data/lv/dt0-2/exp01_dense_train.pt', 
-                         test_name=test_name, run_name='archer_e4') # remove the e4 for previous method
+                         test_name=test_name, run_name='archer')
 
 from architectures.GMVI_Archer import train_amortized
 infer_lr = 0.
@@ -69,5 +69,5 @@ print_every = 100
 
 out_am = train_amortized(model, theta, y, y_idx, num_samples, infer_iters, 
                          infer_lr, print_every, lds=True, 
-                         init_file = 'results/sim/exp01_LVDense_wt/out_archer_lds_test_extend_extend_extend.pt',
-                         test_name=test_name, run_name='archer_test_e4')
+                         init_file = 'results/sim/exp01_LVDense_wt/out_archer.pt',
+                         test_name=test_name, run_name='archer_test')
