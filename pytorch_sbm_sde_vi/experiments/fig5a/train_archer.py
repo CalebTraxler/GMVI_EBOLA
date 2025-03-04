@@ -58,7 +58,8 @@ infer_iters = 10000
 print_every = 100
 
 out_am = train_amortized(model, None, None, None, num_samples, infer_iters, 
-                         infer_lr, print_every, lds=True, data_file='data/lv/dt0-2/exp01_dense_train.pt', 
+                         infer_lr, print_every, lds=True, 
+                         data_file='data/lv/dt0-2/exp01_dense_train.pt', 
                          test_name=test_name, run_name='archer')
 
 from architectures.GMVI_Archer import train_amortized

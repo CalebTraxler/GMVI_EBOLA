@@ -66,6 +66,9 @@ a = np.load('results/elbo_dense_batch.npy')
 out_arch = torch.load('{}/out_archer_test.pt'.format(save_dir), 
                     map_location=device, pickle_module=dill)
 
+out_arch_trans = torch.load('{}/out_archer_trans_test.pt'.format(save_dir), 
+                            map_location=device, pickle_module=dill)
+
 import matplotlib.pyplot as plt 
 norm_losses = torch.stack(out_norm['seq_losses']).T.cpu()
 base_losses = torch.stack(out_base['seq_losses']).T.cpu()
@@ -88,6 +91,14 @@ arch_med = arch_losses.mean().tile(501)
 arch_lower = arch_losses.quantile(0.025).tile(501)
 plt.fill_between(x=np.arange(501), y1=arch_lower, y2=arch_upper, label='VILDS', color='olive', alpha=0.4)
 plt.plot(np.arange(501), arch_med, color='olive', linewidth=3, alpha=0.9)
+
+# Archer trans results
+arch_t_losses = out_arch_trans['seq_losses'][-1].cpu() - opt[...,0]
+arch_t_upper = arch_t_losses.quantile(0.975).tile(501)
+arch_t_med = arch_t_losses.mean().tile(501)
+arch_t_lower = arch_t_losses.quantile(0.025).tile(501)
+plt.fill_between(x=np.arange(501), y1=arch_t_lower, y2=arch_t_upper, label='VILDS + transformer', color='brown', alpha=0.4)
+plt.plot(np.arange(501), arch_t_med, color='brown', linewidth=3, alpha=0.9)
 
 norm_upper = (norm_losses - opt).quantile(0.975, axis=0)
 norm_med = (norm_losses - opt).mean(axis=0)
@@ -112,7 +123,7 @@ plt.xlabel("Iteration", fontsize=12)
 plt.xticks(fontsize=10)
 plt.yticks(fontsize=10)
 plt.title("LV Dense", fontsize=12)
-plt.ylim(1., 30000.)
+plt.ylim(1., 300000.)
 plt.yscale('log')
 plt.savefig("experiments/fig5a/LVDense_viter.pdf", format='pdf', dpi=300)
 
@@ -125,6 +136,9 @@ plt.plot(ryder_times, ryder_med, color='purple', linewidth=3, alpha=0.9)
 
 plt.fill_between(x=np.arange(501) * 2 + 3.71, y1=arch_lower, y2=arch_upper, label='VILDS', color='olive', alpha=0.4)
 plt.plot(np.arange(501) * 2 + 3.71, arch_med, color='olive', linewidth=3, alpha=0.9)
+
+plt.fill_between(x=np.arange(501) * 2 + 3.71, y1=arch_t_lower, y2=arch_t_upper, label='VILDS + transformer', color='brown', alpha=0.4)
+plt.plot(np.arange(501) * 2 + 3.71, arch_t_med, color='brown', linewidth=3, alpha=0.9)
 
 plt.fill_between(x=out_base['times'], y1=base_lower, y2=base_upper, label='Gauss-Markov BBVI', color='gray', alpha=0.4)
 plt.fill_between(x=out_norm['times'], y1=norm_lower, y2=norm_upper, label='GMVI-Nat + junction tree', color='green', alpha=0.4)
@@ -139,7 +153,7 @@ plt.xlabel("Time (Seconds)", fontsize=12)
 plt.xticks(fontsize=10)
 plt.yticks(fontsize=10)
 plt.xlim(5,600)
-plt.ylim(1., 2000. * 1000)
+plt.ylim(1., 2000. * 10000)
 plt.yscale('log')
 plt.xscale('log')
 plt.savefig("experiments/fig5a/LVDense_vtime.pdf", format='pdf', dpi=300)

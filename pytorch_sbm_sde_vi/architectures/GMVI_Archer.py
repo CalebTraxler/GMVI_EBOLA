@@ -14,6 +14,7 @@ from tqdm import tqdm
 import os
 import sys
 import dill
+from scipy import interpolate
 
 class GaussMarkovArcher(GaussMarkovRegParam):
     def __init__(self, T, state_dim, transform=None, lds=True, net_arch=None, net_init={}):
@@ -126,7 +127,7 @@ class GaussMarkovArcher(GaussMarkovRegParam):
             self.chol_off = self.chol_off.detach().requires_grad_()
 
 
-def initialize_network(model, lds=True):
+def initialize_network(model, lds=True, transformer=False):
 
     net_off_arch = {'n_layers': 3, #3,
                       'n_in': 2 * model.state_dim, #(y_t, )
@@ -136,7 +137,8 @@ def initialize_network(model, lds=True):
                       'batch_norm': False,
                       'layer_norm': True,
                       'weight_norm': False,
-                      'dropout': False}
+                      'dropout': False,
+                      'transformer': transformer}
     
     net_obs_arch = {'n_layers': 3,
                     'n_in': model.state_dim,
@@ -146,7 +148,8 @@ def initialize_network(model, lds=True):
                     'batch_norm': False,
                     'layer_norm': True,
                     'weight_norm': False,
-                    'dropout': False}
+                    'dropout': False,
+                    'transformer': transformer}
 
     net_arch = {'net_off': net_off_arch,
                 'net_obs': net_obs_arch}
@@ -161,8 +164,9 @@ def initialize_network(model, lds=True):
                              net_arch=net_arch, net_init=net_init)
 
 
-def train_amortized(model, theta, y, y_idx, num_samples, infer_iters, infer_lr, print_every, 
-                    lds=True, init_file=None, data_file=None, test_name=None, run_name=None):
+def train_amortized(model, theta, y, y_idx, num_samples, infer_iters, infer_lr, 
+                    print_every, lds=True, transformer=False, init_file=None, 
+                    data_file=None, test_name=None, run_name=None):
 
     if data_file is not None:
         dataset = TensorDataset(*torch.load(data_file))
@@ -172,7 +176,7 @@ def train_amortized(model, theta, y, y_idx, num_samples, infer_iters, infer_lr, 
         batches_left = len(iterator)
 
     if init_file is None:
-        q_x = initialize_network(model, lds=lds)
+        q_x = initialize_network(model, lds=lds, transformer=transformer)
         optim_state = None
     else:
         loaded = torch.load(init_file)
@@ -205,7 +209,17 @@ def train_amortized(model, theta, y, y_idx, num_samples, infer_iters, infer_lr, 
                 theta, _, y, y_idx = next(iterator)
                 batches_left = batches_left - 1
 
-            q_x.encode(y)
+            if not y_idx.all():
+                interpolated_y = y.clone().cpu().numpy()
+                for i in range(y_idx.shape[0]):
+                    torch.where(y_idx[i])[0], y[i][y_idx[i]]
+                    interp_fn = interpolate.interp1d(torch.where(y_idx[i])[0].cpu(), y[i][y_idx[i]].cpu(), 
+                                                     axis=0, fill_value="extrapolate", assume_sorted=True)
+                    interpolated_y[i] = interp_fn(np.arange(y_idx.shape[1]))
+
+                q_x.encode(torch.tensor(interpolated_y, dtype=y.dtype, device=y.device))
+            else:
+                q_x.encode(y)
             loss, nat_params, mean_params, seq_loss = calc_elbo(num_samples, q_x, model, 
                                                             theta, y, y_idx, seed=None)
         except ValueError:
