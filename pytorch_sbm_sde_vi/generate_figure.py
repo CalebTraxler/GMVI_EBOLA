@@ -46,6 +46,7 @@ if __name__ == "__main__":
             subprocess.run(["python", "-m", "experiments.SAWB_utils.refine_attn_network_SAWB"])
         subprocess.run(["python", "-m", "experiments.fig5c.infer_SAWB"])
         subprocess.run(["python", "-m", "experiments.fig5c.plot_fig5c"])
+        subprocess.run(["python", "-m", "experiments.fig5c.plot_fig9"])
     elif fig == "6":
         subprocess.run(["python", "-m", "experiments.fig6.genLVdset"])
         subprocess.run(["python", "-m", "experiments.fig6.train_attn_network"])
@@ -61,6 +62,8 @@ if __name__ == "__main__":
         subprocess.run(["python", "-m", "experiments.fig7.train_semiam_network"])
         subprocess.run(["python", "-m", "experiments.fig7.infer_semiam"])
         subprocess.run(["python", "-m", "experiments.fig7.plot_fig7"])
-
-
-        
+    elif fig == "8":
+        subprocess.run(["python", "-m", "experiments.fig8.genSCONdset"])
+        subprocess.run(["python", "-m", "experiments.fig8.infer_SCON"])
+        subprocess.run(["python", "-m", "experiments.fig8.infer_SCON_short"])
+        subprocess.run(["python", "-m", "experiments.fig8.plot_fig8"])
