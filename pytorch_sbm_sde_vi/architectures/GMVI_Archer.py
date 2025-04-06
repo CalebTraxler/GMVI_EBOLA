@@ -209,10 +209,9 @@ def train_amortized(model, theta, y, y_idx, num_samples, infer_iters, infer_lr,
                 theta, _, y, y_idx = next(iterator)
                 batches_left = batches_left - 1
 
-            if not y_idx.all():
+            if not y_idx.all() and y_idx.dtype is torch.bool:
                 interpolated_y = y.clone().cpu().numpy()
                 for i in range(y_idx.shape[0]):
-                    torch.where(y_idx[i])[0], y[i][y_idx[i]]
                     interp_fn = interpolate.interp1d(torch.where(y_idx[i])[0].cpu(), y[i][y_idx[i]].cpu(), 
                                                      axis=0, fill_value="extrapolate", assume_sorted=True)
                     interpolated_y[i] = interp_fn(np.arange(y_idx.shape[1]))

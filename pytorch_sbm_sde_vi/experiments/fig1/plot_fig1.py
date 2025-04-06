@@ -62,7 +62,7 @@ out_base = torch.load('{}/out_adam_chol_mu_e2_short.pt'.format(save_dir),
 out_am = torch.load('{}/out_refined_attn_vd_short.pt'.format(save_dir), 
                     map_location=device, pickle_module=dill)
 
-x_samples_ryder = torch.tensor(np.load('results/samples_series_0_sparse.npy')).swapaxes(-1,-2)
+x_samples_ryder = torch.tensor(np.load('ryder_results/fig1_results.npy')).swapaxes(-1,-2)
 
 
 num_samples = 256

@@ -65,17 +65,19 @@ out_nat = torch.load('{}/out_natgrad_newdists_64.pt'.format(save_dir),
 out_norm = torch.load('{}/out_natgrad_normalized_newdists_64.pt'.format(save_dir), 
                     map_location=device, pickle_module=dill)
 
-out_base = torch.load('{}/out_audit_adam_chol_mu_tenth.pt'.format(save_dir), 
+out_base = torch.load('{}/out_adam_chol_mu_tenth.pt'.format(save_dir), 
                     map_location=device, pickle_module=dill)
 
 out_am = torch.load('{}/out_refined_attn_64.pt'.format(save_dir), 
                     map_location=device, pickle_module=dill)
 
-opt = torch.min(nat_losses, torch.min(norm_losses, am_losses)).min(1, keepdims=True)[0]
+import matplotlib.pyplot as plt 
+nat_losses = torch.stack(out_nat['seq_losses']).T.cpu()
+norm_losses = torch.stack(out_norm['seq_losses']).T.cpu()
+base_losses = torch.stack(out_base['seq_losses']).T.cpu()
+am_losses = torch.stack(out_am['seq_losses']).T.cpu()
 
-nat_upper = (nat_losses- opt).quantile(0.975, axis=0) #* np.logspace(0,1.1,501)
-nat_med = (nat_losses - opt).mean(axis=0) #* np.logspace(0,1.1,501)
-nat_lower = (nat_losses - opt).quantile(0.025, axis=0) #* np.logspace(0,1.1,501)
+opt = torch.min(nat_losses, torch.min(norm_losses, am_losses)).min(1, keepdims=True)[0]
 
 norm_upper = (norm_losses - opt).quantile(0.975, axis=0)
 norm_med = (norm_losses - opt).mean(axis=0)

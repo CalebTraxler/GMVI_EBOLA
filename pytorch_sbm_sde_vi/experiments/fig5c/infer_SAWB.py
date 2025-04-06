@@ -38,7 +38,7 @@ model.p_x0 = D.normal.Normal(loc=mean, scale=scale)
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
 seed = 47
 num_samples_prior = 256
-infer_iters = 500
+infer_iters = 5000
 print_every = 50
 num_samples = 128
 
@@ -71,6 +71,7 @@ out_nat = train_analytic(device, model, infer_lr, infer_iters, y_dict, num_sampl
                          normalize_grads=True, test_name=test_name, run_name='natgrad_normalized_newdists_64') # vs 3
 
 # Bamler & Mandt
+infer_iters = 500
 infer_lr = 1e-5
 out_adam_chol_mu = train_analytic(
     device, model, infer_lr, infer_iters, y_dict, num_samples,

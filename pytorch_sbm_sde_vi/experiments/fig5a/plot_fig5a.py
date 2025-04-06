@@ -61,7 +61,7 @@ out_base = torch.load('{}/out_adam_chol_mu_e2.pt'.format(save_dir),
 out_am = torch.load('{}/out_refined_attn_vd.pt'.format(save_dir), 
                     map_location=device, pickle_module=dill)
 
-a = np.load('results/elbo_dense_batch.npy')
+a = np.load('ryder_results/elbo_lv_dense.npy')
 
 out_arch = torch.load('{}/out_archer_test.pt'.format(save_dir), 
                     map_location=device, pickle_module=dill)
@@ -130,7 +130,7 @@ plt.savefig("experiments/fig5a/LVDense_viter.pdf", format='pdf', dpi=300)
 plt.show()
 plt.figure()
 
-ryder_times = torch.tensor(np.load('results/ryder_elbo/times_dense.npy')).cumsum(0)
+ryder_times = torch.tensor(np.load('ryder_results/times_lv_dense.npy')).cumsum(0)
 plt.fill_between(x=ryder_times, y1=ryder_lower, y2=ryder_upper, label='Normalizing Flow', color='purple', alpha=0.4)
 plt.plot(ryder_times, ryder_med, color='purple', linewidth=3, alpha=0.9)
 
