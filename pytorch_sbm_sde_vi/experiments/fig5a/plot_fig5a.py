@@ -61,8 +61,6 @@ out_base = torch.load('{}/out_adam_chol_mu_e2.pt'.format(save_dir),
 out_am = torch.load('{}/out_refined_attn_vd.pt'.format(save_dir), 
                     map_location=device, pickle_module=dill)
 
-a = np.load('ryder_results/elbo_lv_dense.npy')
-
 out_arch = torch.load('{}/out_archer_test.pt'.format(save_dir), 
                     map_location=device, pickle_module=dill)
 
@@ -76,8 +74,11 @@ am_losses = torch.stack(out_am['seq_losses']).T.cpu()
 
 opt = torch.min(norm_losses, am_losses).min(1, keepdims=True)[0]
 
-# Ryder results
-b = (torch.tensor(-a) -  opt[:128])
+### ryder_dense
+ryder_dense_path = 'ryder_results/seq_loss_lvdense.npy'
+ryder_dense_data = np.load(ryder_dense_path, allow_pickle=True)
+a = ryder_dense_data[-500:,:,:].reshape(500,1024).T
+b = (torch.tensor(-a) -  opt)
 ryder_upper = b.quantile(0.975, axis=0)
 ryder_med = b.mean(axis=0)
 ryder_lower = b.quantile(0.025, axis=0)
@@ -130,7 +131,19 @@ plt.savefig("experiments/fig5a/LVDense_viter.pdf", format='pdf', dpi=300)
 plt.show()
 plt.figure()
 
-ryder_times = torch.tensor(np.load('ryder_results/times_lv_dense.npy')).cumsum(0)
+### ryder_dense_time
+ryder_dense_data = np.load(ryder_dense_path, allow_pickle=True)
+a = ryder_dense_data[-500:,:,:].reshape(500,1024).T
+b = (torch.tensor(-a) -  opt)
+ryder_upper = b.quantile(0.975, axis=0)
+ryder_med = b.mean(axis=0)
+ryder_lower = b.quantile(0.025, axis=0)
+
+time_path = 'ryder_results/times_lvdense.npy'
+ryder_times = torch.tensor(np.load(time_path))[500:1000,1]
+ryder_times_init = ryder_times[0]
+ryder_times = ryder_times - ryder_times_init
+
 plt.fill_between(x=ryder_times, y1=ryder_lower, y2=ryder_upper, label='Normalizing Flow', color='purple', alpha=0.4)
 plt.plot(ryder_times, ryder_med, color='purple', linewidth=3, alpha=0.9)
 

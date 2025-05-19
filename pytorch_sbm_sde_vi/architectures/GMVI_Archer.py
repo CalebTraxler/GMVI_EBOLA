@@ -248,6 +248,7 @@ def train_amortized(model, theta, y, y_idx, num_samples, infer_iters, infer_lr,
            'q_x_init': q_x_init,
            'losses': loss_hist,
            'seq_losses': seq_losses,
+#            'seq_losses': mean_params[0], # dissertation figures
            'optim': optimizer.state_dict()}
 
     # Save output

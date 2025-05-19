@@ -62,8 +62,6 @@ out_base = torch.load('{}/out_adam_chol_mu_e2.pt'.format(save_dir),
 out_am = torch.load('{}/out_refined_attn_vd.pt'.format(save_dir), 
                     map_location=device, pickle_module=dill)
 
-a = np.load('ryder_results/elbo_lv_sparse.npy')
-
 out_arch = torch.load('{}/out_archer_test.pt'.format(save_dir), 
                     map_location=device, pickle_module=dill)
 
@@ -77,7 +75,12 @@ am_losses = torch.stack(out_am['seq_losses']).T.cpu()
 
 opt = torch.min(norm_losses, am_losses).min(1, keepdims=True)[0]
 
-b = (torch.tensor(-a) -  opt[:128])
+### ryder_sparse
+ryder_sparse_path = 'ryder_results/seq_loss_lvsparse.npy'
+ryder_sparse_data = np.load(ryder_sparse_path, allow_pickle=True)
+a = ryder_sparse_data[-500:,:,:].reshape(500,1024).T
+
+b = (torch.tensor(-a) -  opt[:1024])
 ryder_upper = b.quantile(0.975, axis=0)
 ryder_med = b.mean(axis=0)
 ryder_lower = b.quantile(0.025, axis=0)
@@ -124,13 +127,25 @@ plt.xticks(fontsize=10)
 plt.yticks(fontsize=10)
 plt.title("LV Sparse", fontsize=12)
 plt.yscale('log')
-plt.ylim(0.5, 7e4)
+plt.ylim(0.5, 1e5)
 plt.savefig("experiments/fig5b/LVSparse_viter.pdf", format='pdf', dpi=300)
 plt.show()
 plt.figure()
 
-ryder_times = torch.tensor(np.load('ryder_results/times_lv_sparse.npy')).cumsum(0)
+### ryder_sparse_time
+ryder_sparse_data = np.load(ryder_sparse_path, allow_pickle=True)
+a = ryder_sparse_data[-500:,:,:].reshape(500,1024).T
 
+b = (torch.tensor(-a) -  opt)
+ryder_upper = b.quantile(0.975, axis=0)
+ryder_med = b.mean(axis=0)
+ryder_lower = b.quantile(0.025, axis=0)
+
+time_path = 'ryder_results/times_lvsparse.npy'
+ryder_times = torch.tensor(np.load(time_path))
+ryder_times = ryder_times[500:1000,1]
+ryder_times_init = ryder_times[0]
+ryder_times = ryder_times - ryder_times_init
 plt.fill_between(x=ryder_times, y1=ryder_lower, y2=ryder_upper, label='Normalizing Flow', color='purple', alpha=0.4)
 plt.plot(ryder_times, ryder_med, color='purple', linewidth=3, alpha=0.9)
 
@@ -147,13 +162,13 @@ plt.plot(out_base['times'], base_med, color='grey', linewidth=3, alpha=0.9)
 plt.plot(out_norm['times'], norm_med,  color='green', linewidth=3, alpha=0.9)
 plt.plot(np.array(out_am['times']) + 3.069, am_med, color='red', linewidth=3, alpha=0.9)
 
-plt.legend(prop={'size': 12}, loc='upper left')
+plt.legend(prop={'size': 12}, loc='upper right')
 plt.ylabel("Gap from Optimal ELBO", fontsize=12)
 plt.xlabel("Time (Seconds)", fontsize=12)
 plt.xticks(fontsize=10)
 plt.yticks(fontsize=10)
 plt.xlim(5,600)
-plt.ylim(0.5, 3e6)
+plt.ylim(0.5, 4e6)
 plt.yscale('log')
 plt.xscale('log')
 plt.savefig("experiments/fig5b/LVSparse_vtime.pdf", format='pdf', dpi=300)

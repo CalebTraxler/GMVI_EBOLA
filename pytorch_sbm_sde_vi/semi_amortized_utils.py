@@ -300,6 +300,7 @@ def infer_man_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, y_
             loss_hist.append(loss.item())
 
         seq_losses.append(seq_loss.detach())
+#         seq_losses.append(mean_params[0].detach()) # dissertation
 
         if print_every > 0 and jt%print_every == 0 and jt < infer_iters and not no_pbar:
             pbar.write('Iterative refinement {} loss: {}'.format(jt, loss))
@@ -409,6 +410,7 @@ def infer_torch_optim(infer_lr, infer_iters, num_samples, q_x, model, theta, y, 
         else:
             loss_hist.append(loss.item())
         seq_losses.append(seq_loss.detach())
+#         seq_losses.append(mean_params[0].detach()) # dissertation
 
         if print_every > 0 and jt%print_every == 0 and jt < infer_iters and not no_pbar:
             pbar.write('Iterative refinement {} loss: {}'.format(jt, loss))

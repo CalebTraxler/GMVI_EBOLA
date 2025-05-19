@@ -179,6 +179,7 @@ class GaussMarkovRegParam(ADVI):
         out = self.info if not self.optimize_mu else self.mu
         return ((out, self.chol_diag, self.chol_off), 
                 None, samples, samples, log_abs_det_jacobian, entropy)
+#                 (self.mu, self.chol_diag, self.chol_off), samples, samples, log_abs_det_jacobian, entropy) # dissertation
     
     
     def backward(self, loss, nat_params, mean_params, nat_grad=False,
