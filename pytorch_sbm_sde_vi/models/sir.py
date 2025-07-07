@@ -1,6 +1,13 @@
 import torch
 from torch import distributions as D
-from models import Model
+import sys
+import os
+import numpy as np
+import matplotlib.pyplot as plt
+# Add the parent directory (pytorch_sbm_sde_vi) to Python path
+sys.path.append(os.path.dirname(os.path.dirname(__file__)))
+# Now your imports should work
+from models.model import Model  # Note: import from models.model, not just models
 from transform import SoftplusInvTransform
 
 class SIR(Model):
@@ -85,3 +92,11 @@ class SIR(Model):
 #         # theta.shape == (num_samples, theta_dim); theta_dim: (log(theta1), log(theta2), log(obs_scale))
 #         _, _, obs_scale = [theta_i.unsqueeze(-1).exp() + 1e-4 for theta_i in theta.split(1, dim=-1)] # (batch_size, 1, 1)
 #         return D.normal.Normal(loc=x[:, self.obs_idx, 1], scale=obs_scale).log_prob(self.data).sum(-1)
+
+
+
+
+###########
+
+
+
