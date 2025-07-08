@@ -108,7 +108,7 @@ class SIR_GMVI:
         return log_lik.sum(dim=[1, 2])
     
     def log_prior(self, z_samples):
-        """Compute log p(z|θ) - SIR dynamics prior"""
+        """Compute log p(z|θ) - SIR dynamics prior using proper alpha and beta functions"""
         
         log_prior_val = torch.zeros(z_samples.shape[0], dtype=torch.float32)
         dt = 0.5  # Half-day time steps for extended timeline
@@ -117,20 +117,27 @@ class SIR_GMVI:
             z_t = z_samples[:, t:t+1, :]  # (n_samples, 1, 2)
             z_next = z_samples[:, t+1, :]  # (n_samples, 2)
             
-            # Compute expected drift using SIR dynamics
+            # Compute drift using SDE alpha function
             theta_batch = self.fixed_theta.unsqueeze(0).expand(z_samples.shape[0], -1)
             drift = self.sir_model.alpha(z_t, theta_batch)[:, 0, :]  # (n_samples, 2)
             
             # Expected next state
             z_expected = z_samples[:, t, :] + drift * dt
             
-            # Much larger adaptive process noise
-            base_noise = 2000.0  # Increased base noise significantly
-            state_dependent_noise = 0.15 * z_samples[:, t, :].abs()  # 15% of current state
-            process_noise = base_noise + state_dependent_noise.mean(dim=1, keepdim=True)
+            # Compute diffusion using SDE beta function
+            beta_matrix = self.sir_model.beta(z_t, theta_batch)[:, 0, :, :]  # (n_samples, 2, 2)
+            covariance = beta_matrix * dt
             
-            # Prior: z[t+1] ~ N(z_expected, process_noise)
-            log_prior_val += D.Normal(z_expected, process_noise).log_prob(z_next).sum(dim=1)
+            # Use multivariate normal for proper SDE prior
+            try:
+                # Try to use multivariate normal if covariance is well-conditioned
+                mvn = D.MultivariateNormal(z_expected, covariance)
+                log_prior_val += mvn.log_prob(z_next)
+            except:
+                # Fallback to diagonal approximation if covariance is singular
+                diag_var = torch.diagonal(covariance, dim1=-2, dim2=-1)  # (n_samples, 2)
+                diag_var = torch.clamp(diag_var, min=1e-6)  # Ensure positive variance
+                log_prior_val += D.Normal(z_expected, diag_var.sqrt()).log_prob(z_next).sum(dim=1)
         
         return log_prior_val
     
@@ -287,7 +294,7 @@ def run_sir_gmvi():
 
 def plot_sir_gmvi_results(times, obs_days, observations, mu_post, std_post, 
                          elbo_history, var_history, true_S, true_I, true_R, theta):
-    """Plot SIR GMVI results"""
+    """Plot SIR GMVI results with enhanced uncertainty visualization"""
     
     # Convert tensors to numpy for plotting
     times_np = times.detach().numpy()
@@ -317,45 +324,76 @@ def plot_sir_gmvi_results(times, obs_days, observations, mu_post, std_post,
     plt.title('Variance During Training')
     plt.grid(True, alpha=0.3)
     
-    # Plot 3: Susceptible dynamics
+    # Plot 3: Posterior mean vs true
     plt.subplot(2, 4, 3)
-    plt.fill_between(times_np, mu_post_np[:, 0] - 2*std_post_np[:, 0], 
-                    mu_post_np[:, 0] + 2*std_post_np[:, 0],
-                    alpha=0.3, color='blue', label='95% CI')
-    plt.plot(times_np, mu_post_np[:, 0], 'b-', linewidth=3, label='GMVI estimate S(t)')
-    plt.plot(obs_days_np, observations_np[:, 0], 'bo', markersize=8, label='Observed S')
-    plt.plot(obs_days_np, true_S_np, 'b--', linewidth=2, alpha=0.7, label='True S (corrected)')
+    # Interpolate true values to extended timeline for comparison
+    true_S_interp = np.interp(times_np, obs_days_np, true_S_np)
+    true_I_interp = np.interp(times_np, obs_days_np, true_I_np)
+    
+    plt.plot(times_np, true_S_interp, 'b--', linewidth=2, label='True S', alpha=0.7)
+    plt.plot(times_np, true_I_interp, 'r--', linewidth=2, label='True I', alpha=0.7)
+    plt.plot(times_np, mu_post_np[:, 0], 'b-', linewidth=2, label='Estimated S')
+    plt.plot(times_np, mu_post_np[:, 1], 'r-', linewidth=2, label='Estimated I')
+    plt.plot(obs_days_np, observations_np[:, 0], 'bo', markersize=8, label='Obs S')
+    plt.plot(obs_days_np, observations_np[:, 1], 'ro', markersize=8, label='Obs I')
     plt.xlabel('Day')
-    plt.ylabel('Susceptible')
-    plt.title('Susceptible Population')
+    plt.ylabel('Population')
+    plt.title('SIR GMVI Posterior Mean')
     plt.legend()
     plt.grid(True, alpha=0.3)
     
-    # Plot 4: Infectious dynamics
+    # Plot 4: Enhanced uncertainty bands
     plt.subplot(2, 4, 4)
-    plt.fill_between(times_np, mu_post_np[:, 1] - 2*std_post_np[:, 1], 
-                    mu_post_np[:, 1] + 2*std_post_np[:, 1],
-                    alpha=0.3, color='red', label='95% CI')
-    plt.plot(times_np, mu_post_np[:, 1], 'r-', linewidth=3, label='GMVI estimate I(t)')
-    plt.plot(obs_days_np, observations_np[:, 1], 'ro', markersize=8, label='Observed I')
-    plt.plot(obs_days_np, true_I_np, 'r--', linewidth=2, alpha=0.7, label='True I (corrected)')
+    # Plot multiple confidence levels
+    for confidence, alpha_val in [(1, 0.15), (1.5, 0.25), (2, 0.35)]:
+        plt.fill_between(times_np, mu_post_np[:, 0] - confidence*std_post_np[:, 0], 
+                        mu_post_np[:, 0] + confidence*std_post_np[:, 0],
+                        alpha=alpha_val, color='blue')
+        plt.fill_between(times_np, mu_post_np[:, 1] - confidence*std_post_np[:, 1], 
+                        mu_post_np[:, 1] + confidence*std_post_np[:, 1],
+                        alpha=alpha_val, color='red')
+    
+    plt.plot(times_np, mu_post_np[:, 0], 'b-', linewidth=2, label='Mean S')
+    plt.plot(times_np, mu_post_np[:, 1], 'r-', linewidth=2, label='Mean I')
+    plt.plot(times_np, true_S_interp, 'b:', linewidth=2, alpha=0.7, label='True S')
+    plt.plot(times_np, true_I_interp, 'r:', linewidth=2, alpha=0.7, label='True I')
+    plt.plot(obs_days_np, observations_np[:, 0], 'bo', markersize=8)
+    plt.plot(obs_days_np, observations_np[:, 1], 'ro', markersize=8)
     plt.xlabel('Day')
-    plt.ylabel('Infectious')
-    plt.title('Infectious Population')
+    plt.ylabel('Population')
+    plt.title('Multi-level Confidence Bands')
     plt.legend()
     plt.grid(True, alpha=0.3)
     
-    # Plot 5: Phase portrait
+    # Plot 5: Uncertainty over time - enhanced
     plt.subplot(2, 4, 5)
-    plt.plot(mu_post_np[:, 0], mu_post_np[:, 1], 'g-', linewidth=3, label='GMVI trajectory')
+    plt.plot(times_np, std_post_np[:, 0], 'b-', linewidth=3, label='S uncertainty')
+    plt.plot(times_np, std_post_np[:, 1], 'r-', linewidth=3, label='I uncertainty')
+    for obs_day in obs_days_np:
+        plt.axvline(obs_day, color='gray', linestyle='--', alpha=0.5)
+    
+    # Add shaded regions between observations
+    for i in range(len(obs_days_np) - 1):
+        plt.axvspan(obs_days_np[i], obs_days_np[i+1], alpha=0.1, color='yellow', label='Between obs' if i == 0 else '')
+    
+    plt.xlabel('Day')
+    plt.ylabel('Standard Deviation')
+    plt.title('Posterior Uncertainty Pattern')
+    plt.legend()
+    plt.grid(True, alpha=0.3)
+    
+    # Plot 6: Phase space comparison
+    plt.subplot(2, 4, 6)
+    plt.plot(true_S_interp, true_I_interp, 'k--', linewidth=2, label='True trajectory', alpha=0.7)
+    plt.plot(mu_post_np[:, 0], mu_post_np[:, 1], 'g-', linewidth=2, label='GMVI estimate')
     plt.plot(observations_np[:, 0], observations_np[:, 1], 'ko', markersize=8, label='Observations')
-    plt.plot(true_S_np, true_I_np, 'k--', linewidth=2, alpha=0.7, label='True trajectory')
     
     # Add uncertainty ellipses at a few points
     for i in range(0, len(times_np), 6):
         center = [mu_post_np[i, 0], mu_post_np[i, 1]]
         std_x, std_y = std_post_np[i, 0], std_post_np[i, 1]
         
+        # Create ellipse
         theta_ellipse = np.linspace(0, 2*np.pi, 50)
         ellipse_x = center[0] + std_x * np.cos(theta_ellipse)
         ellipse_y = center[1] + std_y * np.sin(theta_ellipse)
@@ -363,63 +401,65 @@ def plot_sir_gmvi_results(times, obs_days, observations, mu_post, std_post,
     
     plt.xlabel('Susceptible')
     plt.ylabel('Infectious')
-    plt.title('SIR Phase Portrait')
+    plt.title('SIR Phase Space with Uncertainty')
     plt.legend()
     plt.grid(True, alpha=0.3)
     
-    # Plot 6: Uncertainty over time
-    plt.subplot(2, 4, 6)
-    plt.plot(times_np, std_post_np[:, 0], 'b-', linewidth=2, label='S uncertainty')
-    plt.plot(times_np, std_post_np[:, 1], 'r-', linewidth=2, label='I uncertainty')
-    for obs_day in obs_days_np:
-        plt.axvline(obs_day, color='gray', linestyle='--', alpha=0.5)
-    plt.xlabel('Day')
-    plt.ylabel('Standard Deviation')
-    plt.title('Posterior Uncertainty')
-    plt.legend()
-    plt.grid(True, alpha=0.3)
-    
-    # Plot 7: Epidemic metrics
+    # Plot 7: Residuals
     plt.subplot(2, 4, 7)
-    attack_rate_est = (800 - mu_post_np[:, 0]) / 800 * 100
-    plt.plot(times_np, attack_rate_est, 'orange', linewidth=3, label='Estimated attack rate')
-    plt.xlabel('Day')
-    plt.ylabel('Attack Rate (%)')
-    plt.title('Estimated Attack Rate')
-    plt.legend()
-    plt.grid(True, alpha=0.3)
-    
-    # Plot 8: Residuals
-    plt.subplot(2, 4, 8)
-    # Interpolate true values to extended timeline for comparison
-    true_S_interp = np.interp(times_np, obs_days_np, true_S_np)
-    true_I_interp = np.interp(times_np, obs_days_np, true_I_np)
-    
     residual_S = np.abs(mu_post_np[:, 0] - true_S_interp)
     residual_I = np.abs(mu_post_np[:, 1] - true_I_interp)
-    
     plt.plot(times_np, residual_S, 'b-', linewidth=2, label='S error')
     plt.plot(times_np, residual_I, 'r-', linewidth=2, label='I error')
-    plt.fill_between(times_np, -std_post_np[:, 0], std_post_np[:, 0], alpha=0.2, color='blue')
-    plt.fill_between(times_np, -std_post_np[:, 1], std_post_np[:, 1], alpha=0.2, color='red')
+    
+    # Add uncertainty bands around zero
+    plt.fill_between(times_np, -std_post_np[:, 0], std_post_np[:, 0], alpha=0.2, color='blue', label='S 1σ')
+    plt.fill_between(times_np, -std_post_np[:, 1], std_post_np[:, 1], alpha=0.2, color='red', label='I 1σ')
+    
     plt.xlabel('Day')
     plt.ylabel('Absolute Error')
     plt.title('Estimation Error vs Uncertainty')
     plt.legend()
     plt.grid(True, alpha=0.3)
     
+    # Plot 8: Uncertainty statistics
+    plt.subplot(2, 4, 8)
+    
+    # Box plot of uncertainties
+    obs_indices = [np.argmin(np.abs(times_np - obs_day)) for obs_day in obs_days_np]
+    obs_std = std_post_np[obs_indices]
+    non_obs_mask = np.ones(len(times_np), dtype=bool)
+    non_obs_mask[obs_indices] = False
+    non_obs_std = std_post_np[non_obs_mask]
+    
+    box_data = [obs_std[:, 0], non_obs_std[:, 0], 
+                obs_std[:, 1], non_obs_std[:, 1]]
+    box_labels = ['S\n(at obs)', 'S\n(between)', 'I\n(at obs)', 'I\n(between)']
+    
+    plt.boxplot(box_data, labels=box_labels)
+    plt.ylabel('Standard Deviation')
+    plt.title('Uncertainty Distribution')
+    plt.grid(True, alpha=0.3)
+    
     plt.tight_layout()
     plt.show()
     
-    # Print summary
-    print(f"\n SIR GMVI Results Summary:")
+    # Enhanced summary statistics
+    print(f"\n Enhanced SIR GMVI Results Summary:")
     print(f"  Final ELBO: {elbo_history[-1]:.2f}")
     print(f"  Mean S error: {residual_S.mean():.2f}")
     print(f"  Mean I error: {residual_I.mean():.2f}")
     print(f"  Max uncertainty (S): {std_post_np[:, 0].max():.2f}")
     print(f"  Max uncertainty (I): {std_post_np[:, 1].max():.2f}")
+    print(f"  Uncertainty at observations: {obs_std.mean():.2f}")
+    print(f"  Uncertainty between observations: {non_obs_std.mean():.2f}")
+    print(f"  Uncertainty ratio (between/at obs): {non_obs_std.mean()/obs_std.mean():.2f}")
+    
+    # Epidemic-specific metrics
+    attack_rate_est = (800 - mu_post_np[:, 0]) / 800 * 100
     print(f"  Peak estimated I: {mu_post_np[:, 1].max():.0f}")
     print(f"  Final attack rate: {attack_rate_est[-1]:.1f}%")
+    print(f"  R₀ = β/γ = {np.exp(theta[0].item())/np.exp(theta[1].item()):.2f}")
 
 if __name__ == "__main__":
     gmvi, mu_post, std_post = run_sir_gmvi()
