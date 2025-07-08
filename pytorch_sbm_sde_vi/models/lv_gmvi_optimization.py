@@ -103,27 +103,38 @@ class GMVI:
         return log_lik.sum(dim=[1, 2])  # Sum over observations and dimensions
     
     def log_prior(self, z_samples):
-        """Compute log p(z|θ) - SDE prior with REDUCED regularization"""
+        """Compute log p(z|θ) - SDE prior using proper alpha and beta functions"""
         
         log_prior_val = torch.zeros(z_samples.shape[0])
         
-        # Smooth prior: z[t+1] should be close to z[t] + drift * dt
+        # Time step
         dt = self.times[1] - self.times[0]
         
         for t in range(self.T - 1):
             z_t = z_samples[:, t:t+1, :]  # (n_samples, 1, 2)
             z_next = z_samples[:, t+1, :]  # (n_samples, 2)
             
-            # Compute expected drift using LV dynamics
+            # Compute drift using SDE alpha function
             theta_batch = self.fixed_theta.unsqueeze(0).expand(z_samples.shape[0], -1)
             drift = self.lv_model.alpha(z_t, theta_batch)[:, 0, :]  # (n_samples, 2)
             
             # Expected next state
             z_expected = z_samples[:, t, :] + drift * dt
             
-            # INCREASED process noise - less restrictive prior
-            process_noise = 9.0  # Much higher uncertainty in dynamics
-            log_prior_val += D.Normal(z_expected, process_noise).log_prob(z_next).sum(dim=1)
+            # Compute diffusion using SDE beta function
+            beta_matrix = self.lv_model.beta(z_t, theta_batch)[:, 0, :, :]  # (n_samples, 2, 2)
+            covariance = beta_matrix * dt
+            
+            # Use multivariate normal for proper SDE prior
+            try:
+                # Try to use multivariate normal if covariance is well-conditioned
+                mvn = D.MultivariateNormal(z_expected, covariance)
+                log_prior_val += mvn.log_prob(z_next)
+            except:
+                # Fallback to diagonal approximation if covariance is singular
+                diag_var = torch.diagonal(covariance, dim1=-2, dim2=-1)  # (n_samples, 2)
+                diag_var = torch.clamp(diag_var, min=1e-6)  # Ensure positive variance
+                log_prior_val += D.Normal(z_expected, diag_var.sqrt()).log_prob(z_next).sum(dim=1)
         
         return log_prior_val
     
