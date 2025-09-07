@@ -2,8 +2,8 @@ import torch
 import numpy as np
 import pandas as pd
 from torch import distributions as D
-from models import Model
-from semi_amortized_utils import *
+from pytorch_sbm_sde_vi.models.model import Model
+from pytorch_sbm_sde_vi.semi_amortized_utils import *
 #from advi_natgrad import IdentityTransform
 #from TruncatedNormal import *
 

@@ -10,7 +10,10 @@ def load_and_correct_sir_data():
     print("=" * 60)
     
     # Load data
-    data_path = '../data/sir/boarding_school_flu_1978.csv'
+    import os
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    data_path = os.path.join(base_dir, '..', 'data', 'sir', 'boarding_school_flu_1978.csv')
+    data_path = os.path.normpath(data_path)
     data = pd.read_csv(data_path)
     
     # Extract raw data

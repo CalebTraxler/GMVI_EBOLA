@@ -2,11 +2,11 @@ import torch
 import numpy as np
 import pandas as pd
 from torch import distributions as D
-from models import Model
-from semi_amortized_utils import *
-#from advi_natgrad import IdentityTransform
-from TruncatedNormal import *
-from transform import ScaledSoftplusTransform
+from pytorch_sbm_sde_vi.models.model import Model
+from pytorch_sbm_sde_vi.semi_amortized_utils import *
+#from pytorch_sbm_sde_vi.advi_natgrad import IdentityTransform
+from pytorch_sbm_sde_vi.TruncatedNormal import *
+from pytorch_sbm_sde_vi.transform import ScaledSoftplusTransform
 
 def arrhenius_temp_dep(parameter, temp, Ea, TEMP_REF) -> torch.Tensor:
     '''

@@ -156,6 +156,7 @@ class GaussMarkovCholesky(ADVI):
         # data.shape == (batch_size, num_obs, D)
         # obs_idx.shape == (batch_size, num_obs)
         # theta.shape == (batch_size, T, D+2D^2)
+        h_theta = None
         if theta is not None:
             h_theta = self.net_prior(theta)  # (batch_size, T, num_units)
         h_y = self.net_obs(data)             # (batch_size, num_obs, num_units)

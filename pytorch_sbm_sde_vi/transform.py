@@ -11,7 +11,7 @@ class IdentityTransform(Transform):
     def forward(self, x):
         return x
 
-    def log_abs_det_jacobian(self, x):
+    def log_abs_det_jacobian(self, x, y=None):
         return torch.zeros_like(x)
 
     def inv(self, y):

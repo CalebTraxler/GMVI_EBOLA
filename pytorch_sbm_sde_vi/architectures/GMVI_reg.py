@@ -11,6 +11,8 @@ class GaussMarkovRegParam(ADVI):
         self.arg_transforms = {
             'chol_diag': LowerCholeskyTransform(SoftplusTransform())}
         super().__init__(transform)
+        self.dist = torch.distributions.Normal
+        self.optimize_mu = True
         self.chol_diag_posdef = None
         self.bs, self.T, self.D = None, None, None
 
@@ -117,9 +119,9 @@ class GaussMarkovRegParam(ADVI):
                     ).squeeze(-1) # (num_samples, bs, D)
             else:
                 # L_T[t] x[t] = y[t] - A_T[t] x[t+1]
-                y_Ax = y[:, :, t].clone() - torch.matmul(
-                    A_T[:, t].clone().unsqueeze(0), 
-                    x[:, :, t + 1].clone().unsqueeze(-1)).squeeze(-1) # (num_samples, bs, D)
+                y_Ax = y[:, :, t].clone().float() - torch.matmul(
+                    A_T[:, t].clone().float().unsqueeze(0), 
+                    x[:, :, t + 1].clone().float().unsqueeze(-1)).squeeze(-1) # (num_samples, bs, D)
                 x[:, :, t] = solve_triangular(
                     L_T[:, :, t], y_Ax.unsqueeze(-1), upper=True).squeeze(-1)
         return x

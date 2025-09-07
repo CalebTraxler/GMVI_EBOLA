@@ -7,13 +7,13 @@ import os
 
 # Import existing SIR model and GMVI infrastructure
 sys.path.append(os.path.dirname(os.path.dirname(__file__)))
-from sir import SIR
-from sir_dynamics import load_and_correct_sir_data
+from pytorch_sbm_sde_vi.models.sir_dynamics import load_and_correct_sir_data
+from pytorch_sbm_sde_vi.models.sir import SIR
 
 class SIR_GMVI:
     """Gauss Markov Variational Inference for SIR - Adapted from LV GMVI"""
     
-    def __init__(self, sir_model, times, obs_times, observations, fixed_theta, device='cpu'):
+    def __init__(self, sir_model, times, obs_times, observations, fixed_theta, device='cpu', full_rank=False):
         self.sir_model = sir_model
         self.times = times.float()  # Ensure float32
         self.obs_times = obs_times.float()  # Ensure float32
@@ -24,6 +24,7 @@ class SIR_GMVI:
         self.T = len(times)
         self.state_dim = 2  # S, I
         self.n_obs = len(observations)
+        self.full_rank = full_rank  # New flag for full-rank GMVI
         
         # Map observation times to indices
         self.obs_indices = torch.tensor([torch.argmin(torch.abs(times - t)) for t in obs_times], dtype=torch.long)
@@ -35,200 +36,195 @@ class SIR_GMVI:
         print(f"  Data dtypes: times={self.times.dtype}, obs={self.observations.dtype}, theta={self.fixed_theta.dtype}")
         
     def initialize_variational_params(self, initial_trajectory=None):
-        """Initialize variational distribution q(z) = N(μ, Σ)"""
-        
+        """Initialize variational distribution q(z, theta) = N(μ, Σ)"""
         print("\n Initializing variational parameters...")
-        
+        # Trajectory mean initialization (as before)
         if initial_trajectory is None:
-            # Linear interpolation between observations - ensure float32
             mu_init = torch.zeros(self.T, self.state_dim, dtype=torch.float32)
-            
-            # Set values at observation points
             mu_init[self.obs_indices] = self.observations.float()
-            
-            # Linear interpolation for missing points
             for i in range(len(self.obs_indices) - 1):
                 start_idx = self.obs_indices[i]
                 end_idx = self.obs_indices[i + 1]
                 start_val = self.observations[i].float()
                 end_val = self.observations[i + 1].float()
-                
-                # Interpolate
                 for j in range(start_idx + 1, end_idx):
                     alpha = (j - start_idx) / (end_idx - start_idx)
                     mu_init[j] = (1 - alpha) * start_val + alpha * end_val
-            
-            # Extrapolate edges
             if self.obs_indices[0] > 0:
                 mu_init[:self.obs_indices[0]] = self.observations[0].float()
             if self.obs_indices[-1] < self.T - 1:
                 mu_init[self.obs_indices[-1]:] = self.observations[-1].float()
         else:
             mu_init = initial_trajectory.clone().float()
-        
-        # Variational parameters - ensure float32
         self.mu = torch.nn.Parameter(mu_init.clone())
-        
-        # Higher initial variance for epidemic uncertainty
-        base_var = 100.0  # Higher than LV due to epidemic scale
-        log_var_init = torch.log(torch.ones(self.T, self.state_dim, dtype=torch.float32) * base_var)
-        
-        # Higher uncertainty between observations
-        for i in range(len(self.obs_indices) - 1):
-            start_idx = self.obs_indices[i]
-            end_idx = self.obs_indices[i + 1]
-            mid_idx = (start_idx + end_idx) // 2
-            
-            # Increase variance between observations
-            log_var_init[start_idx+1:end_idx, :] += torch.log(torch.tensor(2.0, dtype=torch.float32))
-            log_var_init[mid_idx-1:mid_idx+2, :] += torch.log(torch.tensor(1.5, dtype=torch.float32))
-        
-        self.log_var = torch.nn.Parameter(log_var_init)
-        
+        if self.full_rank:
+            # Full-rank: Cholesky factor per time point
+            tril_indices = torch.tril_indices(row=self.state_dim, col=self.state_dim, offset=0)
+            chol_init = torch.zeros(self.T, self.state_dim, self.state_dim, dtype=torch.float32)
+            chol_init[:, tril_indices[0], tril_indices[1]] = 1e-2  # Small initial values
+            for t in range(self.T):
+                chol_init[t].view(-1)[::self.state_dim+1] = 10.0  # Diagonal init
+            self.cholesky_unconstrained = torch.nn.Parameter(chol_init)
+        # Full-rank variational for theta (log beta, log gamma, log obs_noise)
+        theta_dim = 3
+        self.theta_mu = torch.nn.Parameter(self.fixed_theta.clone())
+        theta_chol_init = torch.zeros(theta_dim, theta_dim, dtype=torch.float32)
+        theta_chol_init[range(theta_dim), range(theta_dim)] = 0.5  # Small diagonal
+        self.theta_cholesky_unconstrained = torch.nn.Parameter(theta_chol_init)
         print(f" Initialized μ shape: {self.mu.shape}, dtype: {self.mu.dtype}")
-        print(f" Initial variance range: {torch.exp(log_var_init).min():.1f} to {torch.exp(log_var_init).max():.1f}")
+        print(f" Initialized theta_mu: {self.theta_mu.data}")
+        print(f" Initialized Cholesky factors shape: {self.cholesky_unconstrained.shape}")
+        print(f" Initialized theta_cholesky_unconstrained shape: {self.theta_cholesky_unconstrained.shape}")
     
     def sample_q(self, n_samples=1):
-        """Sample from variational distribution q(z)"""
-        std = torch.exp(0.5 * self.log_var)
-        eps = torch.randn(n_samples, self.T, self.state_dim, dtype=torch.float32)
-        return self.mu.unsqueeze(0) + std.unsqueeze(0) * eps
+        """Sample from variational distribution q(z, theta)"""
+        # Sample theta (full-rank)
+        theta_dim = 3
+        L_theta = torch.tril(self.theta_cholesky_unconstrained).float()
+        diag_idx = torch.arange(theta_dim)
+        L_theta[diag_idx, diag_idx] = torch.nn.functional.softplus(L_theta[diag_idx, diag_idx])
+        cov_theta = (L_theta @ L_theta.T + 1e-6 * torch.eye(theta_dim, device=L_theta.device)).float()
+        theta_mu = self.theta_mu.float()
+        mvn_theta = D.MultivariateNormal(theta_mu, covariance_matrix=cov_theta)
+        theta_samples = mvn_theta.rsample((n_samples,))  # (n_samples, 3)
+        # Sample trajectory (full-rank)
+        samples = []
+        for t in range(self.T):
+            L = torch.tril(self.cholesky_unconstrained[t]).float()
+            diag_idx = torch.arange(self.state_dim)
+            L[diag_idx, diag_idx] = torch.nn.functional.softplus(L[diag_idx, diag_idx])
+            cov = (L @ L.T + 1e-6 * torch.eye(self.state_dim, device=L.device)).float()
+            mu_t = self.mu[t].float()
+            mvn = D.MultivariateNormal(mu_t, covariance_matrix=cov)
+            samples.append(mvn.rsample((n_samples,)))
+        samples = torch.stack(samples, dim=1)  # (n_samples, T, state_dim)
+        return samples, theta_samples
     
-    def log_likelihood(self, z_samples):
-        """Compute log p(y|z,θ) - observation likelihood"""
-        
-        # Extract trajectory values at observation times
+    def log_likelihood(self, z_samples, theta_samples):
+        """Compute log p(y|z,theta) - observation likelihood"""
         z_obs = z_samples[:, self.obs_indices, :]  # (n_samples, n_obs, 2)
-        
-        # Observation noise from θ₃ (if available) or fixed value
-        obs_noise_std = torch.exp(self.fixed_theta[2]) if len(self.fixed_theta) > 2 else torch.tensor(15.0, dtype=torch.float32)
-        
-        # Likelihood: y ~ N(z_obs, obs_noise_std²)
+        obs_noise_std = torch.exp(theta_samples[:, 2]).unsqueeze(-1).unsqueeze(-1)  # (n_samples, 1, 1)
         log_lik = D.Normal(z_obs, obs_noise_std).log_prob(self.observations.unsqueeze(0))
         return log_lik.sum(dim=[1, 2])
     
-    def log_prior(self, z_samples):
-        """Compute log p(z|θ) - SIR dynamics prior using proper alpha and beta functions"""
-        
+    def log_prior(self, z_samples, theta_samples):
+        """Compute log p(z|theta) + log p(theta)"""
         log_prior_val = torch.zeros(z_samples.shape[0], dtype=torch.float32)
-        dt = 0.5  # Half-day time steps for extended timeline
-        
+        dt = 0.5
         for t in range(self.T - 1):
             z_t = z_samples[:, t:t+1, :]  # (n_samples, 1, 2)
             z_next = z_samples[:, t+1, :]  # (n_samples, 2)
-            
-            # Compute drift using SDE alpha function
-            theta_batch = self.fixed_theta.unsqueeze(0).expand(z_samples.shape[0], -1)
+            theta_batch = theta_samples  # (n_samples, 3)
             drift = self.sir_model.alpha(z_t, theta_batch)[:, 0, :]  # (n_samples, 2)
-            
-            # Expected next state
             z_expected = z_samples[:, t, :] + drift * dt
-            
-            # Compute diffusion using SDE beta function
             beta_matrix = self.sir_model.beta(z_t, theta_batch)[:, 0, :, :]  # (n_samples, 2, 2)
             covariance = beta_matrix * dt
-            
-            # Use multivariate normal for proper SDE prior
             try:
-                # Try to use multivariate normal if covariance is well-conditioned
                 mvn = D.MultivariateNormal(z_expected, covariance)
                 log_prior_val += mvn.log_prob(z_next)
             except:
-                # Fallback to diagonal approximation if covariance is singular
-                diag_var = torch.diagonal(covariance, dim1=-2, dim2=-1)  # (n_samples, 2)
-                diag_var = torch.clamp(diag_var, min=1e-6)  # Ensure positive variance
+                diag_var = torch.diagonal(covariance, dim1=-2, dim2=-1)
+                diag_var = torch.clamp(diag_var, min=1e-6)
                 log_prior_val += D.Normal(z_expected, diag_var.sqrt()).log_prob(z_next).sum(dim=1)
-        
-        return log_prior_val
+        # Prior for theta: N(0, 3^2 I)
+        theta_prior = D.MultivariateNormal(torch.zeros(3, device=theta_samples.device), 9.0 * torch.eye(3, device=theta_samples.device))
+        log_prior_theta = theta_prior.log_prob(theta_samples)
+        return log_prior_val + log_prior_theta
     
     def elbo(self, n_samples=15):
-        """Compute Evidence Lower BOund"""
-        
-        # Sample from variational distribution
-        z_samples = self.sample_q(n_samples)
-        
-        # Clamp samples to valid SIR ranges
-        z_samples = torch.clamp(z_samples, min=1.0, max=800.0)
-        
-        # Likelihood term: E_q[log p(y|z,θ)]
-        log_lik = self.log_likelihood(z_samples)
-        
-        # Prior term: E_q[log p(z|θ)]  
-        log_prior_val = self.log_prior(z_samples)
-        
-        # Entropy term: H[q(z)] (for diagonal covariance)
-        pi_e = torch.tensor(2.0 * torch.pi * torch.e, dtype=torch.float32)
-        entropy = 0.5 * self.log_var.sum() + 0.5 * self.T * self.state_dim * torch.log(pi_e)
-        
-        # ELBO optimized for epidemic data
+        z_samples, theta_samples = self.sample_q(n_samples)
+        # Add dynamic clamping based on reasonable bounds
+        # S should be between 0 and a reasonable upper bound (e.g., 2x max observation)
+        # I should be between 0 and a reasonable upper bound
+        max_S = torch.max(self.observations[:, 0]) * 2.0
+        max_I = torch.max(self.observations[:, 1]) * 5.0
+        z_samples_clamped = z_samples.clone()
+        z_samples_clamped[:, :, 0] = torch.clamp(z_samples[:, :, 0], min=0.1, max=max_S)
+        z_samples_clamped[:, :, 1] = torch.clamp(z_samples[:, :, 1], min=0.1, max=max_I)
+        z_samples = z_samples_clamped
+        log_lik = self.log_likelihood(z_samples, theta_samples)
+        log_prior_val = self.log_prior(z_samples, theta_samples)
+        # Entropy for trajectory
+        entropy = 0.0
+        for t in range(self.T):
+            L = torch.tril(self.cholesky_unconstrained[t])
+            diag_idx = torch.arange(self.state_dim)
+            L[diag_idx, diag_idx] = torch.nn.functional.softplus(L[diag_idx, diag_idx])
+            cov = L @ L.T + 1e-6 * torch.eye(self.state_dim, device=L.device)
+            mvn = D.MultivariateNormal(self.mu[t], covariance_matrix=cov)
+            entropy += mvn.entropy()
+        # Entropy for theta
+        L_theta = torch.tril(self.theta_cholesky_unconstrained)
+        diag_idx = torch.arange(3)
+        L_theta[diag_idx, diag_idx] = torch.nn.functional.softplus(L_theta[diag_idx, diag_idx])
+        cov_theta = L_theta @ L_theta.T + 1e-6 * torch.eye(3, device=L_theta.device)
+        mvn_theta = D.MultivariateNormal(self.theta_mu, covariance_matrix=cov_theta)
+        entropy += mvn_theta.entropy()
         elbo_val = log_lik.mean() + log_prior_val.mean() + entropy
-        
-        # Light variance regularization
-        min_log_var = torch.log(torch.tensor(0.5, dtype=torch.float32))
-        var_penalty = torch.relu(min_log_var - self.log_var).sum() * 0.005
-        elbo_val = elbo_val - var_penalty
-        
         return elbo_val, log_lik.mean(), log_prior_val.mean(), entropy
     
     def train(self, n_epochs=400, lr=0.01, n_samples=15):
-        """Train GMVI using gradient ascent on ELBO"""
-        
         print(f"\n Training SIR GMVI...")
         print(f"  Epochs: {n_epochs}")
         print(f"  Learning rate: {lr}")
         print(f"  Samples per iteration: {n_samples}")
-        
-        optimizer = torch.optim.Adam([self.mu, self.log_var], lr=lr)
+        params = [self.mu, self.cholesky_unconstrained, self.theta_mu, self.theta_cholesky_unconstrained]
+        optimizer = torch.optim.Adam(params, lr=lr)
         scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=100, gamma=0.8)
-        
         elbo_history = []
         var_history = []
-        
         for epoch in range(n_epochs):
             optimizer.zero_grad()
-            
             elbo_val, log_lik, log_prior_val, entropy = self.elbo(n_samples)
             loss = -elbo_val
-            
             loss.backward()
-            torch.nn.utils.clip_grad_norm_([self.mu, self.log_var], max_norm=10.0)
+            torch.nn.utils.clip_grad_norm_(params, max_norm=10.0)
             optimizer.step()
             scheduler.step()
-            
-            # Clamp values for SIR validity
             with torch.no_grad():
-                self.mu.data = torch.clamp(self.mu.data, 1.0, 800.0)
-                self.log_var.data = torch.clamp(self.log_var.data, -2, 8)
-            
+                # Add dynamic clamping for mu based on observations
+                max_S = torch.max(self.observations[:, 0]) * 2.0
+                max_I = torch.max(self.observations[:, 1]) * 5.0
+                self.mu.data[:, 0] = torch.clamp(self.mu.data[:, 0], min=0.1, max=max_S)
+                self.mu.data[:, 1] = torch.clamp(self.mu.data[:, 1], min=0.1, max=max_I)
             elbo_history.append(elbo_val.item())
-            var_history.append(torch.exp(self.log_var).mean().item())
+            # Use mean of diagonal of covariance as proxy for uncertainty
+            diag_vars = []
+            for t in range(self.T):
+                L = torch.tril(self.cholesky_unconstrained[t])
+                diag_idx = torch.arange(self.state_dim)
+                L[diag_idx, diag_idx] = torch.nn.functional.softplus(L[diag_idx, diag_idx])
+                cov = L @ L.T
+                diag_vars.append(torch.diag(cov).mean().item())
+            var_history.append(np.mean(diag_vars))
             
-            if (epoch + 1) % 100 == 0:
-                current_std = torch.exp(0.5 * self.log_var).mean().item()
-                print(f"  Epoch {epoch+1}: ELBO = {elbo_val.item():.2f} "
-                      f"(lik: {log_lik.item():.2f}, prior: {log_prior_val.item():.2f}, ent: {entropy.item():.2f}) "
-                      f"Avg σ: {current_std:.1f}")
-        
-        print("✓ Training completed!")
-        
-        # Final uncertainty statistics
-        final_std = torch.exp(0.5 * self.log_var)
-        print(f" Final uncertainty stats:")
-        print(f"  Mean σ: {final_std.mean():.2f}")
-        print(f"  Max σ: {final_std.max():.2f}")
-        print(f"  Min σ: {final_std.min():.2f}")
-        print(f"  σ at observations: {final_std[self.obs_indices].mean():.2f}")
-        
+            # Print every epoch
+            print(f"Epoch {epoch}: ELBO = {elbo_val.item():.2f}, Var = {np.mean(diag_vars):.2f}")
+            
         return elbo_history, var_history
     
     def get_posterior(self):
-        """Get posterior mean and uncertainty"""
+        """Get posterior mean and uncertainty for trajectory and theta"""
         with torch.no_grad():
             mu_post = self.mu.clone()
-            std_post = torch.exp(0.5 * self.log_var)
-        return mu_post, std_post
+            stds = []
+            for t in range(self.T):
+                L = torch.tril(self.cholesky_unconstrained[t]).float()
+                diag_idx = torch.arange(self.state_dim)
+                L[diag_idx, diag_idx] = torch.nn.functional.softplus(L[diag_idx, diag_idx])
+                cov = (L @ L.T).float()
+                stds.append(torch.diag(cov).sqrt().unsqueeze(0))
+            std_post = torch.cat(stds, dim=0)  # shape [T, state_dim]
+            # Theta posterior
+            L_theta = torch.tril(self.theta_cholesky_unconstrained)
+            diag_idx = torch.arange(3)
+            L_theta[diag_idx, diag_idx] = torch.nn.functional.softplus(L_theta[diag_idx, diag_idx])
+            cov_theta = L_theta @ L_theta.T
+            theta_std = torch.diag(cov_theta).sqrt()
+            theta_mean = self.theta_mu.clone()
+        return mu_post, std_post, theta_mean, theta_std
 
-def run_sir_gmvi():
+def run_sir_gmvi(full_rank=False):
     """Run GMVI on boarding school SIR data"""
     
     print(" SIR GMVI - Boarding School Flu 1978")
@@ -277,15 +273,22 @@ def run_sir_gmvi():
     print(f"  Observation indices in extended timeline: every ~2 points")
     
     # Run GMVI
-    gmvi = SIR_GMVI(sir_model, extended_days, obs_days, observations, fixed_theta)
+    gmvi = SIR_GMVI(sir_model, extended_days, obs_days, observations, fixed_theta, full_rank=full_rank)
     gmvi.initialize_variational_params()
     
     # Train
     elbo_history, var_history = gmvi.train(n_epochs=300, lr=0.015, n_samples=20)
     
-    # Get results
-    mu_post, std_post = gmvi.get_posterior()
+    # Posterior
+    mu_post, std_post, theta_mean, theta_std = gmvi.get_posterior()
+    return elbo_history, var_history, gmvi, extended_days, obs_days, observations, S, I, R
     
+    # Save posterior samples, means, and stds
+    samples = gmvi.sample_q(n_samples=1000)  # 1000 posterior samples
+    if full_rank:
+        torch.save({'samples': samples.cpu(), 'mu_post': mu_post.cpu(), 'std_post': std_post.cpu()}, 'out_adam_chol_mu_e2_sir.pt')
+    else:
+        torch.save({'samples': samples.cpu(), 'mu_post': mu_post.cpu(), 'std_post': std_post.cpu()}, 'out_meanfield_sir.pt')
     # Plot results
     plot_sir_gmvi_results(extended_days, obs_days, observations, mu_post, std_post, 
                          elbo_history, var_history, S, I, R, fixed_theta)
@@ -462,4 +465,4 @@ def plot_sir_gmvi_results(times, obs_days, observations, mu_post, std_post,
     print(f"  R₀ = β/γ = {np.exp(theta[0].item())/np.exp(theta[1].item()):.2f}")
 
 if __name__ == "__main__":
-    gmvi, mu_post, std_post = run_sir_gmvi()
+    run_sir_gmvi(full_rank=True)

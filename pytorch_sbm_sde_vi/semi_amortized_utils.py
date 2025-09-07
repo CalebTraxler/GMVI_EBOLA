@@ -3,7 +3,7 @@ import torch
 from torch import distributions as D
 from torch._C import _LinAlgError
 from torch import optim, nn
-from transform import *
+from pytorch_sbm_sde_vi.transform import *
 
 from matplotlib import cm
 import matplotlib.pyplot as plt

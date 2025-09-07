@@ -61,9 +61,10 @@ class GaussMarkovCholeskyA(GaussMarkovNatParam):
     def encode_mu(self, y, y_idx, prior_samples):
         batch_size, T, D = y.shape
         mask = y_idx.unsqueeze(-1) # B x T x 1
-        #print(y.shape) # B x T x D
-        #print(prior_samples.shape) # M x T x D
-
+        print(f"[DEBUG] y.shape: {y.shape}")
+        print(f"[DEBUG] y_idx.shape: {y_idx.shape}")
+        print(f"[DEBUG] prior_samples.shape: {prior_samples.shape}")
+        
         residual = None
         log_weights = 0.
         for i in range(len(self.net_query)):
@@ -71,6 +72,9 @@ class GaussMarkovCholeskyA(GaussMarkovNatParam):
             if i > 0:
                 query = query + self.net_residual[i-1](pred) * mask
             key = self.net_key[i](prior_samples)
+            print(f"[DEBUG] query.shape (layer {i}): {query.shape}")
+            print(f"[DEBUG] key.shape (layer {i}): {key.shape}")
+            print(f"[DEBUG] mask.shape: {mask.shape}")
             w = self.xattention[i](query, key, prior_samples, obs_idx=y_idx)
             log_weights = log_weights + w
             weights = torch.softmax(log_weights, -1)
@@ -129,7 +133,8 @@ class GaussMarkovCholeskyA(GaussMarkovNatParam):
         #sigma_obs = sigma_obs.unsqueeze(-1) # (batch_size, num_obs, obs_dim)
         lambda_diag_obs_base = torch.diag_embed(
             torch.ones([], device=self.device) / sigma_obs**2) # (B, num_obs, D, D)
-        lambda_diag_obs = weight_obs.swapaxes(-1,-2) @ lambda_diag_obs_base @ weight_obs
+        weight_obs_exp = weight_obs.unsqueeze(-1)  # (batch_size, num_obs, 2, 1)
+        lambda_diag_obs = weight_obs_exp.swapaxes(-1, -2) @ lambda_diag_obs_base @ weight_obs_exp  # (batch_size, num_obs, 2, 2)
 
         # Lambda = Cholesky_inv(diag_x, off_x) + Cholesky_inv(diag_y)
         lambda_diag_post = lambda_diag_prior * torch.ones((batch_size, 1, 1, 1), device=self.device) # (batch_size, T, D, D)

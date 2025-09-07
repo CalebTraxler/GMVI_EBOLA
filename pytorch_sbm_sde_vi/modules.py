@@ -124,7 +124,7 @@ class XAttention(nn.Module):
             query = query.swapaxes(0,1)
             key = key.swapaxes(0,1)
 
-            weights = query.matmul(key.mT)/torch.sqrt(torch.tensor(hidden_dim, device=query.device)) # T x B x M
+            weights = query.matmul(key.mT)/torch.sqrt(torch.tensor(hidden_dim, dtype=query.dtype, device=query.device)) # T x B x M
             weights = torch.softmax(weights, -1).permute(1,2,0).unsqueeze(-1) # B x M x T x 1
             mu = (weights * prior_samples).sum(-3) # B x T x D
         else:
@@ -132,8 +132,9 @@ class XAttention(nn.Module):
             key = key.reshape(-1, T * hidden_dim) # M x T
             if obs_idx is not None:
                 scaling_factor = T * obs_idx.sum(-1, keepdims=True)
+                scaling_factor = scaling_factor.to(dtype=query.dtype)
             else:
-                scaling_factor = torch.tensor(T * hidden_dim, device=query.device)
+                scaling_factor = torch.tensor(T * hidden_dim, dtype=query.dtype, device=query.device)
             weights = query.matmul(key.T)/torch.sqrt(scaling_factor) # B x M
         self.weights = weights.detach()
         self.values = value.detach()

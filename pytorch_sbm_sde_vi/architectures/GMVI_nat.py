@@ -76,6 +76,8 @@ class GaussMarkovNatParam(ADVI):
 
     def expectations(self, nat_params):
         eta, neg_half_lambda_diag, neg_half_lambda_off = nat_params                         # eta.shape == (batch_size, T, D)
+        print('[DEBUG] self.T:', self.T)
+        print('[DEBUG] eta.shape:', eta.shape)
         lambda_diag = -2 * (neg_half_lambda_diag.tril() + neg_half_lambda_diag.tril(-1).mT) # (batch_size, T, D, D)
         lambda_off = -2 * neg_half_lambda_off                                               # (batch_size, T - 1, D, D)
         assert torch.all(constraints.positive_definite.check(lambda_diag))
@@ -87,10 +89,16 @@ class GaussMarkovNatParam(ADVI):
         big_F_list = [big_F]
         little_f_list = [little_f]
         for t in range(1, self.T):
+            print('[DEBUG] t:', t)
+            if t >= eta.shape[1]:
+                print(f'[WARNING] t={t} is out of bounds for eta.shape[1]={eta.shape[1]}. Breaking loop.')
+                break
             big_H -= 0.5 * torch.log(torch.linalg.det(big_F))
-            tmp = torch.linalg.solve(big_F, lambda_off[:, t-1], left=False) # lambda_off[t-1] @ torch.linalg.inv(big_F)
+            # Ensure t-1 does not exceed lambda_off's second dimension (T-1)
+            lambda_off_idx = min(t-1, lambda_off.shape[1]-1)
+            tmp = torch.linalg.solve(big_F, lambda_off[:, lambda_off_idx], left=False) # lambda_off[t-1] @ torch.linalg.inv(big_F)
             little_f = eta[:, t] - torch.matmul(tmp, little_f.unsqueeze(-1)).squeeze(-1)
-            big_F = lambda_diag[:, t] - torch.matmul(tmp, lambda_off[:, t-1].mT)
+            big_F = lambda_diag[:, t] - torch.matmul(tmp, lambda_off[:, lambda_off_idx].mT)
             little_f_list.append(little_f)
             big_F_list.append(big_F)
         big_H -= 0.5 * torch.log(torch.linalg.det(big_F))
@@ -105,9 +113,10 @@ class GaussMarkovNatParam(ADVI):
         mu_list = [mu]
         sigma_pair_list = []
         for t in range(self.T - 2, -1, -1):
+            lambda_off_idx = min(t, lambda_off.shape[1]-1)
             big_C = big_M - big_F_list[t+1] + lambda_diag[:, t+1]
-            tmp_left = torch.linalg.solve(big_C, lambda_off[:, t].mT, left=False) # lambda_off[t].T @ torch.linalg.inv(big_C)
-            big_M = big_F_list[t] - torch.matmul(tmp_left, lambda_off[:, t])
+            tmp_left = torch.linalg.solve(big_C, lambda_off[:, lambda_off_idx].mT, left=False) # lambda_off[t].T @ torch.linalg.inv(big_C)
+            big_M = big_F_list[t] - torch.matmul(tmp_left, lambda_off[:, lambda_off_idx])
             tmp_right = (little_m - little_f_list[t+1] + eta[:, t+1]).unsqueeze(-1)
             little_m = little_f_list[t] - torch.matmul(tmp_left, tmp_right).squeeze(-1)
             try:
